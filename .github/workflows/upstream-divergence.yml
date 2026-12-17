@@ -1,0 +1,67 @@
+name: Upstream divergence check
+
+# Daily: compare CodebuffAI/freebuff main against this fork's
+# herdr-integration branch. Opens/updates a tracking issue in this repo
+# when upstream moves; stays silent otherwise.
+on:
+  schedule:
+    - cron: '17 11 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Compare with upstream
+        id: compare
+        run: |
+          git remote add upstream https://github.com/CodebuffAI/freebuff.git
+          git fetch upstream main
+          git fetch origin herdr-integration
+          base=$(git merge-base upstream/main origin/herdr-integration)
+          behind=$(git rev-list --count origin/herdr-integration..upstream/main)
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "behind=$behind" >> "$GITHUB_OUTPUT"
+          echo "upstream_head=$(git rev-parse upstream/main)" >> "$GITHUB_OUTPUT"
+          git log --oneline "origin/herdr-integration..upstream/main" > /tmp/commits.txt
+          wc -l /tmp/commits.txt
+
+      - name: Open or update tracking issue
+        if: steps.compare.outputs.behind != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEHIND: ${{ steps.compare.outputs.behind }}
+          BASE: ${{ steps.compare.outputs.base }}
+          HEAD: ${{ steps.compare.outputs.upstream_head }}
+        run: |
+          stock=$(npm view freebuff version 2>/dev/null || echo unknown)
+          fork=$(npm view @mbanucu/freebuff version 2>/dev/null || echo unknown)
+          {
+            echo "Upstream \`CodebuffAI/freebuff\` main is **$BEHIND commit(s)** ahead of the \`herdr-integration\` base."
+            echo
+            echo "- merge-base: \`$BASE\`"
+            echo "- upstream head: \`$HEAD\`"
+            echo "- stock npm freebuff: \`$stock\`"
+            echo "- fork npm @mbanucu/freebuff: \`$fork\`"
+            echo
+            echo "New upstream commits:"
+            echo '```'
+            head -30 /tmp/commits.txt
+            echo '```'
+            echo
+            echo "Next step: rebase \`herdr-integration\` onto upstream/main, retest, cut next \`-herdr.N\` release (see publish-npm.yml), then close this issue."
+          } > /tmp/body.md
+          existing=$(gh issue list --repo "$GITHUB_REPOSITORY" --search "Upstream divergence in:title" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body-file /tmp/body.md
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "Upstream divergence: freebuff fork behind CodebuffAI/freebuff" --body-file /tmp/body.md
+          fi
