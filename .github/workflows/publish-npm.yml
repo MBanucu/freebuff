@@ -69,4 +69,4 @@ jobs:
 
       - name: Publish with provenance (OIDC trusted publishing)
         working-directory: stage
-        run: npm publish --provenance --access public
+        run: npm publish --provenance --access public --tag latest
