@@ -33,6 +33,9 @@ export const getCliEnv = (): CliEnv => ({
   HERDR_PANE_ID: process.env.HERDR_PANE_ID,
   HERDR_BIN_PATH: process.env.HERDR_BIN_PATH,
   HERDR_SOCKET_PATH: process.env.HERDR_SOCKET_PATH,
+  FREEBUFF_BINARY_PATH: process.env.FREEBUFF_BINARY_PATH,
+  FREEBUFF_LOADER_PATH: process.env.FREEBUFF_LOADER_PATH,
+  FREEBUFF_LIBRARY_PATH: process.env.FREEBUFF_LIBRARY_PATH,
   // Per-terminal theme fallbacks (terminal-color-detection.ts)
   TERM_PROGRAM_VERSION: process.env.TERM_PROGRAM_VERSION,
   XTERM_VERSION: process.env.XTERM_VERSION,
