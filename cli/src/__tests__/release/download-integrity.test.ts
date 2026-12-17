@@ -129,11 +129,76 @@ describe('github release download base (fork wrappers)', () => {
 
   test('builds a v<version>/<file> URL under the baked-in base', () => {
     expect(
-      resolveReleaseDownloadUrl(base, '0.2.39-herdr.1', 'freebuff-linux-x64.tar.gz'),
+      resolveReleaseDownloadUrl(
+        base,
+        '0.2.39-herdr.1',
+        'freebuff-linux-x64.tar.gz',
+      ),
     ).toBe(`${base}/v0.2.39-herdr.1/freebuff-linux-x64.tar.gz`)
     expect(
-      resolveReleaseDownloadUrl(`${base}/`, '1.0.0', 'freebuff-win32-x64.tar.gz'),
+      resolveReleaseDownloadUrl(
+        `${base}/`,
+        '1.0.0',
+        'freebuff-win32-x64.tar.gz',
+      ),
     ).toBe(`${base}/v1.0.0/freebuff-win32-x64.tar.gz`)
+  })
+
+  test('fork wrappers get a separate binary cache from stock', () => {
+    const configDir = mkdtempSync(join(tmpdir(), 'launcher-cache-'))
+    try {
+      // Stock cache: binary + metadata at the config root, version 0.2.39,
+      // which semver-outranks the fork wrapper 0.2.39-herdr.1.
+      writeFileSync(
+        join(
+          configDir,
+          process.platform === 'win32' ? 'freebuff.exe' : 'freebuff',
+        ),
+        'stock binary',
+      )
+      writeFileSync(
+        join(configDir, 'freebuff-metadata.json'),
+        JSON.stringify({ version: '0.2.39', target: 'linux-x64' }),
+      )
+      const stock = launcherModule.createLauncher({
+        packageName: 'freebuff',
+        displayName: 'Freebuff',
+        wrapperVersion: '0.2.39',
+        configDir,
+      })
+      expect(stock.__testing.CONFIG.binaryPath).toBe(
+        join(configDir, stock.__testing.CONFIG.binaryName),
+      )
+      expect(stock.__testing.getCurrentVersion()).toBe('0.2.39')
+
+      const fork = launcherModule.createLauncher({
+        packageName: 'freebuff',
+        displayName: 'Freebuff',
+        wrapperVersion: '0.2.39-herdr.1',
+        npmPackageName: '@mbanucu/freebuff',
+        releaseDownloadBaseUrl: base,
+        configDir,
+      })
+      // Binary, metadata and staging live in a fork subdirectory, so the
+      // stock cache is invisible and the fork binary gets downloaded.
+      expect(fork.__testing.CONFIG.cacheDir).toBe(
+        join(configDir, 'mbanucu-freebuff'),
+      )
+      expect(fork.__testing.CONFIG.binaryPath).toBe(
+        join(configDir, 'mbanucu-freebuff', fork.__testing.CONFIG.binaryName),
+      )
+      expect(fork.__testing.CONFIG.metadataPath).toBe(
+        join(configDir, 'mbanucu-freebuff', 'freebuff-metadata.json'),
+      )
+      expect(fork.__testing.getCurrentVersion()).toBeNull()
+      expect(
+        fork.__testing.getRequiredWrapperVersion(
+          fork.__testing.getCurrentVersion(),
+        ),
+      ).toBe('0.2.39-herdr.1')
+    } finally {
+      rmSync(configDir, { recursive: true, force: true })
+    }
   })
 
   test('unset or non-https bases fall back to the stock origin', () => {
