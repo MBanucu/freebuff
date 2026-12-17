@@ -1,0 +1,72 @@
+name: Publish @mbanucu/freebuff to npm
+
+# Trusted publishing (OIDC): no npm token in secrets. One-time setup on
+# npmjs.com: package @mbanucu/freebuff > Settings > Trusted Publisher >
+# GitHub Actions, repository MBanucu/freebuff, workflow publish-npm.yml.
+# Note: npm only lets you configure a trusted publisher for a package that
+# already exists, so the very first publish still needs a granular token.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to publish (must match a v<version> GitHub release with freebuff-*.tar.gz assets)'
+        required: true
+        default: '0.2.39-herdr.1'
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: 'https://registry.npmjs.org'
+
+      # Trusted publishing needs npm >= 11.5.1.
+      - run: npm install -g npm@latest
+
+      - name: Download release archives and compute checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          mkdir -p assets
+          gh release download "v${VERSION}" --pattern 'freebuff-*.tar.gz' --dir assets
+          ls -la assets
+
+      - name: Stage @mbanucu/freebuff package
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          mkdir -p stage
+          cp freebuff/cli/release/index.js stage/
+          cp cli/release-core/launcher.js cli/release-core/http.js stage/
+          cp docs/herdr.md stage/README.md
+          checksums=$(for f in assets/freebuff-*.tar.gz; do
+            target=$(basename "$f" .tar.gz | sed 's/^freebuff-//')
+            sum=$(sha256sum "$f" | cut -d' ' -f1)
+            jq -n --arg k "$target" --arg v "$sum" '{($k): $v}'
+          done | jq -s 'add')
+          jq --arg version "$VERSION" --argjson checksums "$checksums" '
+            .name = "@mbanucu/freebuff"
+            | .version = $version
+            | .description = "Freebuff fork with native herdr agent state reporting (working/blocked/idle, session resume) for upstream herdr — fork of CodebuffAI/freebuff"
+            | .binaryChecksums = $checksums
+            | .binaryDownloadBaseUrl = "https://github.com/MBanucu/freebuff/releases/download"
+            | .repository.url = "git+https://github.com/MBanucu/freebuff.git"
+            | .homepage = "https://github.com/MBanucu/freebuff"
+            | .bugs.url = "https://github.com/MBanucu/freebuff/issues"
+            | .publishConfig = {access: "public", provenance: true}
+            | del(.scripts)
+          ' freebuff/cli/release/package.json > stage/package.json
+          cat stage/package.json
+
+      - name: Publish with provenance (OIDC trusted publishing)
+        working-directory: stage
+        run: npm publish --provenance --access public
