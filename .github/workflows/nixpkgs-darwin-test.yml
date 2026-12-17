@@ -1,0 +1,25 @@
+name: nixpkgs freebuff darwin test
+
+# Test the nixpkgs freebuff package (NixOS/nixpkgs PR 603936) on macOS.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'nixpkgs fork branch to test'
+        required: true
+        default: 'freebuff-init'
+
+permissions:
+  contents: read
+
+jobs:
+  darwin:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: DeterminateSystems/nix-installer-action@v21
+      - name: Build and run freebuff from nixpkgs branch
+        run: |
+          nix build --no-write-lock-file "github:MBanucu/nixpkgs/${{ inputs.ref }}#freebuff" --out-link /tmp/freebuff-result --print-out-paths
+          /tmp/freebuff-result/bin/freebuff --version
+          ls -l /tmp/freebuff-result/bin
