@@ -28,6 +28,10 @@ const launcher = createLauncher({
   displayName: 'Freebuff',
   wrapperVersion: packageJson.version,
   binaryChecksums: packageJson.binaryChecksums ?? null,
+  // Fork packages published under their own npm scope set these in
+  // package.json at pack time; stock packages leave them unset.
+  npmPackageName: packageJson.name,
+  releaseDownloadBaseUrl: packageJson.binaryDownloadBaseUrl ?? null,
   telemetryEvent: 'cli.update_freebuff_failed',
   deferUpdatesUntilExit: true,
 })

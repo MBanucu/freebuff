@@ -123,6 +123,35 @@ describe('download origin', () => {
   })
 })
 
+describe('github release download base (fork wrappers)', () => {
+  const { resolveReleaseDownloadUrl } = launcherModule
+  const base = 'https://github.com/MBanucu/freebuff/releases/download'
+
+  test('builds a v<version>/<file> URL under the baked-in base', () => {
+    expect(
+      resolveReleaseDownloadUrl(base, '0.2.39-herdr.1', 'freebuff-linux-x64.tar.gz'),
+    ).toBe(`${base}/v0.2.39-herdr.1/freebuff-linux-x64.tar.gz`)
+    expect(
+      resolveReleaseDownloadUrl(`${base}/`, '1.0.0', 'freebuff-win32-x64.tar.gz'),
+    ).toBe(`${base}/v1.0.0/freebuff-win32-x64.tar.gz`)
+  })
+
+  test('unset or non-https bases fall back to the stock origin', () => {
+    for (const bad of [
+      undefined,
+      null,
+      '',
+      '   ',
+      'http://github.com/MBanucu/freebuff/releases/download',
+      'https://user:secret@github.com/x',
+      'https://github.com/x?y=1',
+      'not a url',
+    ]) {
+      expect(resolveReleaseDownloadUrl(bad, '1.0.0', 'f.tar.gz')).toBeNull()
+    }
+  })
+})
+
 describe('redirect policy', () => {
   const start = 'https://codebuff.com/api/releases/download/1.0.0/x.tar.gz'
 
