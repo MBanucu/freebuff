@@ -1,0 +1,79 @@
+name: Windows herdr pane test
+
+# Milestone 6 #32: verify freebuff self-reports agent state inside a
+# real herdr pane on Windows. Free on public repos (windows-latest).
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Fork release version to test (v<version> GitHub release)'
+        required: true
+        default: '0.2.39-herdr.4'
+
+permissions:
+  contents: read
+
+jobs:
+  windows-pane:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download herdr (upstream) and freebuff (fork release)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.9.5 --repo herdrdev/herdr --pattern 'herdr-windows-x86_64.zip' --dir $env:RUNNER_TEMP
+          Expand-Archive "$env:RUNNER_TEMP/herdr-windows-x86_64.zip" -DestinationPath "$env:RUNNER_TEMP/herdr"
+          gh release download "v${{ inputs.version }}" --repo MBanucu/freebuff --pattern 'freebuff-win32-x64.tar.gz' --dir $env:RUNNER_TEMP
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/freebuff" | Out-Null
+          tar xzf "$env:RUNNER_TEMP/freebuff-win32-x64.tar.gz" -C "$env:RUNNER_TEMP/freebuff"
+          Get-ChildItem -Recurse "$env:RUNNER_TEMP/herdr", "$env:RUNNER_TEMP/freebuff" | Select-Object FullName
+
+      - name: freebuff --version (no stray OSC characters)
+        shell: pwsh
+        run: |
+          $out = & "$env:RUNNER_TEMP/freebuff/freebuff.exe" --version 2>&1 | Out-String
+          Write-Host "version output: [$out]"
+          if ($out -notmatch [regex]::Escape("${{ inputs.version }}")) { throw "unexpected version output" }
+          if ($out -match 'rgb:|7501') { throw "stray OSC characters in --version output" }
+
+      - name: Run freebuff in a herdr pane, expect blocked (login gate, no auth in CI)
+        shell: pwsh
+        run: |
+          $herdr = Get-ChildItem -Recurse "$env:RUNNER_TEMP/herdr" -Filter 'herdr.exe' | Select-Object -First 1 -ExpandProperty FullName
+          Write-Host "herdr: $herdr"
+          & $herdr --version
+          $server = Start-Process $herdr -ArgumentList 'server' -PassThru -WindowStyle Hidden
+          try {
+            $deadline = (Get-Date).AddSeconds(60)
+            do {
+              Start-Sleep 2
+              $list = & $herdr workspace list 2>&1 | Out-String
+            } while ($list -match 'server_not_running|error' -and (Get-Date) -lt $deadline)
+            Write-Host "workspaces: $list"
+            $ws = (& $herdr workspace create --cwd $env:RUNNER_TEMP --label ci 2>&1 | Out-String)
+            Write-Host "workspace create: $ws"
+            $panes = (& $herdr pane list 2>&1 | Out-String)
+            Write-Host "panes: $panes"
+            $paneId = ([regex]::Match($panes, '"pane_id"\s*:\s*"([^"]+)"')).Groups[1].Value
+            if (-not $paneId) { throw "no pane_id in pane list" }
+            Write-Host "pane: $paneId"
+            & $herdr pane run $paneId "$env:RUNNER_TEMP/freebuff/freebuff.exe"
+            $deadline = (Get-Date).AddSeconds(120)
+            $agents = ''
+            do {
+              Start-Sleep 5
+              $agents = (& $herdr agent list 2>&1 | Out-String)
+              Write-Host "agents: $agents"
+            } while ($agents -notmatch 'freebuff' -and (Get-Date) -lt $deadline)
+            if ($agents -notmatch 'freebuff') {
+              Write-Host (& $herdr pane read $paneId 2>&1 | Out-String)
+              throw "freebuff agent never appeared in herdr agent list"
+            }
+            if ($agents -notmatch 'blocked|idle|working') { throw "agent listed without a lifecycle state" }
+            Write-Host "PASS: freebuff self-reported in Windows herdr pane"
+            Write-Host (& $herdr pane read $paneId 2>&1 | Out-String)
+          } finally {
+            & $herdr server stop 2>&1 | Out-String | Write-Host
+          }
