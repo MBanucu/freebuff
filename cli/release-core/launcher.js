@@ -121,6 +121,37 @@ function resolveDownloadOrigin(configuredOrigin, { warn = () => {} } = {}) {
   return DEFAULT_DOWNLOAD_ORIGIN
 }
 
+/**
+ * Download URL for a wrapper that ships its binaries from a GitHub release
+ * instead of the Codebuff release API (e.g. a fork published under its own
+ * npm scope). `baseUrl` is baked into the wrapper's package.json at pack
+ * time, never read from the environment, and must be a bare https URL;
+ * anything else returns null so the caller falls back to the stock origin.
+ * The release tag is `v<version>`, matching GitHub release conventions.
+ */
+function resolveReleaseDownloadUrl(baseUrl, version, fileName) {
+  if (typeof baseUrl !== 'string' || baseUrl.trim() === '') {
+    return null
+  }
+  let parsed
+  try {
+    parsed = new URL(baseUrl.trim())
+  } catch {
+    return null
+  }
+  if (
+    parsed.protocol !== 'https:' ||
+    parsed.username ||
+    parsed.password ||
+    parsed.search ||
+    parsed.hash
+  ) {
+    return null
+  }
+  const base = baseUrl.trim().replace(/\/+$/, '')
+  return `${base}/v${version}/${fileName}`
+}
+
 function isSha256Hex(value) {
   return typeof value === 'string' && /^[0-9a-f]{64}$/i.test(value)
 }
@@ -181,6 +212,13 @@ function createLauncher(productConfig) {
     // the launcher through npm, which is a separate trust root from the
     // download origin.
     binaryChecksums: ownBinaryChecksums = null,
+    // npm name when it differs from packageName (scoped fork packages):
+    // packageName still derives archive filenames and the config dir, while
+    // registry lookups must use the published name.
+    npmPackageName = packageName,
+    // Optional GitHub-release download base baked in at pack time; null
+    // keeps the stock Codebuff release API origin.
+    releaseDownloadBaseUrl = null,
     includeTreeSitterWasm = true,
     startupBanner = [],
     telemetryEvent = 'cli.update_codebuff_failed',
@@ -783,7 +821,7 @@ function createLauncher(productConfig) {
   async function fetchRegistryRelease(versionOrTag) {
     try {
       const res = await httpGet(
-        `${NPM_REGISTRY_ORIGIN}/${packageName}/${encodeURIComponent(versionOrTag)}`,
+        `${NPM_REGISTRY_ORIGIN}/${encodeURIComponent(npmPackageName)}/${encodeURIComponent(versionOrTag)}`,
       )
 
       if (res.statusCode !== 200) {
@@ -1262,11 +1300,11 @@ function createLauncher(productConfig) {
       throw error
     }
 
-    const downloadOrigin = resolveDownloadOrigin(
-      process.env.NEXT_PUBLIC_CODEBUFF_APP_URL,
-      { warn: (message) => console.error(`⚠️  ${message}`) },
-    )
-    const downloadUrl = `${downloadOrigin}/api/releases/download/${version}/${fileName}`
+    const downloadUrl =
+      resolveReleaseDownloadUrl(releaseDownloadBaseUrl, version, fileName) ??
+      `${resolveDownloadOrigin(process.env.NEXT_PUBLIC_CODEBUFF_APP_URL, {
+        warn: (message) => console.error(`⚠️  ${message}`),
+      })}/api/releases/download/${version}/${fileName}`
 
     fs.mkdirSync(CONFIG.configDir, { recursive: true })
     const tempBinaryPath = await downloadAndExtract(
@@ -2341,6 +2379,7 @@ module.exports = {
   DEFAULT_DOWNLOAD_ORIGIN,
   PLATFORM_TARGET_KEYS,
   resolveDownloadOrigin,
+  resolveReleaseDownloadUrl,
   computeFileSha256,
   verifyFileSha256,
   isSha256Hex,
