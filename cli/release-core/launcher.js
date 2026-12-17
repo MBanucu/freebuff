@@ -396,17 +396,33 @@ function createLauncher(productConfig) {
       configDirOverride || path.join(homeDir, '.config', 'manicode')
     const binaryName =
       process.platform === 'win32' ? `${packageName}.exe` : packageName
+    // A wrapper published under a different npm name (a fork) or downloading
+    // from a different origin must not share the stock binary cache: the
+    // stock metadata version can semver-outrank a fork wrapper version
+    // (0.2.39 > 0.2.39-herdr.1), so ensureBinaryReady would trust the stock
+    // binary and never download the fork's. Give such wrappers their own
+    // cache subdirectory (binary, metadata, staging, wasm sibling) while
+    // credentials and other config stay shared in configDir.
+    const isForkWrapper =
+      npmPackageName !== packageName || Boolean(releaseDownloadBaseUrl)
+    const cacheDir = isForkWrapper
+      ? path.join(
+          configDir,
+          npmPackageName.replace(/^@/, '').replace(/[^A-Za-z0-9._-]+/g, '-'),
+        )
+      : configDir
 
     return {
       homeDir,
       configDir,
+      cacheDir,
       binaryName,
-      binaryPath: path.join(configDir, binaryName),
-      metadataPath: path.join(configDir, `${packageName}-metadata.json`),
+      binaryPath: path.join(cacheDir, binaryName),
+      metadataPath: path.join(cacheDir, `${packageName}-metadata.json`),
       // A deferred download may wait here for an hour. Another invocation
       // must not replace its staged binary (or delete it while downloading).
       tempDownloadDir: path.join(
-        configDir,
+        cacheDir,
         deferUpdatesUntilExit
           ? `${tempDownloadDirName}-${process.pid}`
           : tempDownloadDirName,
@@ -1306,7 +1322,7 @@ function createLauncher(productConfig) {
         warn: (message) => console.error(`⚠️  ${message}`),
       })}/api/releases/download/${version}/${fileName}`
 
-    fs.mkdirSync(CONFIG.configDir, { recursive: true })
+    fs.mkdirSync(CONFIG.cacheDir, { recursive: true })
     const tempBinaryPath = await downloadAndExtract(
       downloadUrl,
       version,
