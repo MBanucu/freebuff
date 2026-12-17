@@ -52,9 +52,16 @@ identical startup and exit.
 
 ## Install
 
-Download a release build from this fork's GitHub releases and put `freebuff`
-(plus the sibling `tree-sitter.wasm`, which must stay next to the binary)
-somewhere on your `PATH` ahead of stock Freebuff, or invoke it by path.
+```bash
+npm install -g @mbanucu/freebuff   # or: npx @mbanucu/freebuff
+```
+
+The npm launcher downloads the platform binary from this fork's GitHub
+releases (sha256-verified against the checksums stamped in the package)
+into its own cache, separate from stock Freebuff. Alternatively download a
+release build directly and put `freebuff` (plus the sibling
+`tree-sitter.wasm`, which must stay next to the binary) somewhere on your
+`PATH` ahead of stock Freebuff, or invoke it by path.
 Resume-after-restart relaunches plain `freebuff`, so for restore to pick up
 this build it should be the `freebuff` on `PATH`.
 
@@ -66,8 +73,20 @@ Platform status:
   builds are provided but not yet live-tested in a herdr pane. The reporting
   client uses argv-array process spawning (no shell), matching how herdr's
   official integrations invoke `$HERDR_BIN_PATH` on Windows.
-- **Termux/Android** — upstream herdr does not support Termux (its installer
-  rejects Android); Freebuff simply runs as a normal terminal there.
+- **Termux/Android (arm64)** — verified live on a phone (Android 14,
+  Termux, herdr pane on the phone): TUI up, logged in, sidebar agent
+  reporting `idle`. Android has no glibc loader, so the
+  `freebuff-android-arm64.tar.gz` archive is a `bun-linux-arm64-musl`
+  build bundled with the musl loader (`ld-musl-aarch64.so.1`),
+  `libstdc++.so.6`, `libgcc_s.so.1`, and `libucontext.so.1` (preloaded —
+  OpenTUI's native library calls `getcontext`, which musl does not
+  provide). The npm launcher installs those siblings next to the binary
+  and spawns it through the bundled loader, replacing Termux's bionic
+  `LD_PRELOAD` (which fails to relocate under musl), so
+  `npm install -g @mbanucu/freebuff` works in Termux with Node >= 16.
+  Note upstream herdr's own installer still rejects Android; this covers
+  Freebuff running in a herdr pane that reaches the phone (e.g. a remote
+  machine), not herdr itself on Termux.
 
 ## Build from source
 
