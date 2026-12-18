@@ -805,14 +805,14 @@ export const startHerdrStateReporting = (deps: {
     gate.lastReported = derived.state
     onState?.(derived)
     if (!client.enabled) return
-    client.reportState(derived.state, {
-      message: derived.message,
-      ...herdrSessionReportOptions(session?.getChatId(), getCwd?.()),
-    })
     // session_ready: chat surface, settled idle (the debounce-held
     // path returned above), and no turn open/pending/deferred — the
-    // input is genuinely ready. Once per chat-surface entry; the
-    // idle report precedes it so herdr sees state, then readiness.
+    // input is genuinely ready. Once per chat-surface entry. It goes
+    // BEFORE the idle state report: readiness is not completion, and
+    // herdr must learn that before it sees Working -> Idle, or the
+    // startup transition counts as Finished (observed herdr.12:
+    // idle -> working(starting) -> idle -> session_ready produced a
+    // completion_seq before readiness arrived).
     if (
       surface === 'chat' &&
       derived.state === 'idle' &&
@@ -824,6 +824,10 @@ export const startHerdrStateReporting = (deps: {
       gate.sessionReadyEmitted = true
       client.reportSessionReady()
     }
+    client.reportState(derived.state, {
+      message: derived.message,
+      ...herdrSessionReportOptions(session?.getChatId(), getCwd?.()),
+    })
   }
 
   report()

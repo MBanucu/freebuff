@@ -581,7 +581,7 @@ describe('turn lifecycle in startHerdrStateReporting', () => {
       },
     })
     // Initial idle: session ready, no turn events.
-    expect(log).toEqual(['state:idle', 'event:session_ready'])
+    expect(log).toEqual(['event:session_ready', 'state:idle'])
 
     chatStore.set({
       ...idleChat,
@@ -596,8 +596,8 @@ describe('turn lifecycle in startHerdrStateReporting', () => {
       messages: [userMsg('msg-1'), aiMsg('ai-1')],
     })
     expect(log).toEqual([
-      'state:idle',
       'event:session_ready',
+      'state:idle',
       'event:prompt_accepted',
       'event:turn_started',
       'state:working',
@@ -664,8 +664,8 @@ describe('turn lifecycle in startHerdrStateReporting', () => {
       messages: [userMsg('msg-1'), aiMsg('ai-1')],
     })
     expect(log).toEqual([
-      'state:idle',
       'event:session_ready',
+      'state:idle',
       'event:prompt_accepted',
       'event:turn_started',
       'state:working',
@@ -859,8 +859,8 @@ describe('turn lifecycle in startHerdrStateReporting', () => {
     // follows the idle report (and turn_completed precedes both).
     expect(log.slice(-3)).toEqual([
       'event:turn_completed',
-      'state:idle',
       'event:session_ready',
+      'state:idle',
     ])
     stopThird()
   })
@@ -1045,8 +1045,8 @@ describe('queue turn lifecycle', () => {
     queueStore.set(queueSnap(['q1']))
     // Enqueue alone: accepted + working, no chain flag yet.
     expect(log).toEqual([
-      'state:idle',
       'event:session_ready',
+      'state:idle',
       'event:prompt_accepted',
       'state:working',
     ])
@@ -1333,7 +1333,7 @@ describe('session_ready in startHerdrStateReporting', () => {
 
     const stop = startHerdrStateReporting({ surface: 'chat', ...deps })
     expect(sessionReadyCount()).toBe(1)
-    expect(log.slice(-2)).toEqual(['state:idle', 'event:session_ready'])
+    expect(log.slice(-2)).toEqual(['event:session_ready', 'state:idle'])
 
     // Repeated idle observations / renders do not re-emit.
     chatStore.set({ ...idleChat, messages: [{ id: 'msg-1', variant: 'user' }] })
@@ -1441,8 +1441,8 @@ describe('session_ready in startHerdrStateReporting', () => {
     expect(sessionReadyCount()).toBe(1)
     expect(log.slice(-3)).toEqual([
       'event:turn_completed',
-      'state:idle',
       'event:session_ready',
+      'state:idle',
     ])
     stop()
   })
