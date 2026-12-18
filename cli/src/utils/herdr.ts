@@ -24,6 +24,16 @@
  * or the report-turn-event subcommand disables turn events for the
  * process and state reporting continues without the flag, so upgrading
  * Freebuff ahead of herdr never breaks pane state.
+ *
+ * session_ready rides the same subcommand with no --turn-id: it is the
+ * agent-owned "chat surface up, input ready" signal (once per chat
+ * surface entry; see herdr-state.ts), distinct from an idle state
+ * report, which also fires after every turn. An older herdr that knows
+ * turn events but rejects the session_ready value (or demands a
+ * --turn-id) disables only session_ready — turn events and state
+ * reporting continue, and the last state report is resent so the pane
+ * still gets a usable ready/idle signal. A herdr without the
+ * subcommand at all disables both, as above.
  */
 
 import { execFile } from 'child_process'
@@ -104,6 +114,15 @@ export type HerdrClient = {
     turnId: string,
     opts?: HerdrTurnEventOptions,
   ) => void
+  /**
+   * Report that the chat surface is up and input is ready
+   * (`--event session_ready`, no --turn-id). Shares the monotonic
+   * --seq and queue with state/turn reports; silent no-op when
+   * disabled or once an older herdr has rejected it. Callers gate it
+   * to once per chat-surface entry (herdr-state.ts); the client does
+   * not dedupe it, so a return to the chat surface can re-emit.
+   */
+  reportSessionReady: () => void
   /**
    * Clear this agent from the pane. Resolves once the release has been
    * sent (or timed out / failed — never rejects), so exit paths can await
@@ -198,6 +217,7 @@ type Job =
   | { kind: 'state'; args: string[]; signature: string }
   | { kind: 'session'; args: string[] }
   | { kind: 'turn-event'; args: string[] }
+  | { kind: 'session-ready'; args: string[] }
   | { kind: 'release'; args: string[]; done: () => void }
 
 /**
@@ -213,6 +233,38 @@ const TURN_EVENTS_UNSUPPORTED =
 const isTurnEventsUnsupported = (result: HerdrRunResult): boolean =>
   !!result &&
   TURN_EVENTS_UNSUPPORTED.test(
+    `${result.stderr ?? ''}\n${result.errorMessage ?? ''}`,
+  )
+
+/**
+ * An older herdr rejecting session_ready specifically: clap's
+ * "invalid value 'session_ready' for '--event <EVENT>'", a parser
+ * demanding the --turn-id this event deliberately omits ("the
+ * following required arguments were not provided: --turn-id"), or an
+ * unknown/unsupported-event error — plus the subcommand/flag errors
+ * above. Same narrowness rule: a missing socket or a timeout must
+ * not disable session_ready for the rest of the process.
+ */
+const SESSION_READY_UNSUPPORTED =
+  /unrecognized subcommand|unexpected argument|unknown (command|subcommand|argument|option|flag|event)|unsupported (event|argument|option)|invalid (argument|option|value|event)|required arguments? (were )?not provided|missing required argument|session_ready[^\n]*not supported|not supported[^\n]*session_ready/i
+
+const isSessionReadyUnsupported = (result: HerdrRunResult): boolean =>
+  !!result &&
+  SESSION_READY_UNSUPPORTED.test(
+    `${result.stderr ?? ''}\n${result.errorMessage ?? ''}`,
+  )
+
+/**
+ * The report-turn-event subcommand itself is missing: that herdr has
+ * neither session_ready nor turn events, unlike one that merely
+ * rejects the session_ready value / missing --turn-id.
+ */
+const TURN_SUBCOMMAND_UNSUPPORTED =
+  /(unrecognized|unknown) (subcommand|command)/i
+
+const isTurnSubcommandUnsupported = (result: HerdrRunResult): boolean =>
+  !!result &&
+  TURN_SUBCOMMAND_UNSUPPORTED.test(
     `${result.stderr ?? ''}\n${result.errorMessage ?? ''}`,
   )
 
@@ -237,10 +289,18 @@ export const createHerdrClient = (deps: HerdrClientDeps = {}): HerdrClient => {
   const queue: Job[] = []
   let inFlight = false
   let lastStateSignature: string | null = null
+  // Last state report's args, so it can be resent when session_ready
+  // (or the --turn-events flag) is rejected and herdr still needs a
+  // usable state/ready signal. Cleared on release.
+  let lastStateJob: { args: string[]; signature: string } | null = null
   // Cleared permanently when herdr rejects the turn-event flag or
   // subcommand (older herdr): state reports then omit --turn-events
   // and turn events stop being attempted.
   let turnEventsSupported = true
+  // Cleared permanently when herdr rejects session_ready (older
+  // herdr): only session_ready stops; turn events keep working unless
+  // the whole subcommand is missing.
+  let sessionReadySupported = true
   // True until a report claims the pane, and again once a release has
   // been sent: guards exit paths that can fire twice (signal + fatal
   // handler) and releases from invocations that never reported.
@@ -258,10 +318,15 @@ export const createHerdrClient = (deps: HerdrClientDeps = {}): HerdrClient => {
 
   const disableTurnEvents = (failed: Job): void => {
     turnEventsSupported = false
+    // session_ready rides the same subcommand/capability: a herdr
+    // without it cannot take session_ready either.
+    sessionReadySupported = false
     // Queued turn events would only fail the same way; drop them.
     // (On a supporting herdr they are never dropped.)
     for (let i = queue.length - 1; i >= 0; i--) {
-      if (queue[i].kind === 'turn-event') queue.splice(i, 1)
+      if (queue[i].kind === 'turn-event' || queue[i].kind === 'session-ready') {
+        queue.splice(i, 1)
+      }
     }
     if (failed.kind !== 'state') return
     // The state report itself was rejected for the --turn-events flag:
@@ -274,9 +339,41 @@ export const createHerdrClient = (deps: HerdrClientDeps = {}): HerdrClient => {
     if (lastStateSignature === failed.signature) {
       lastStateSignature = signature
     }
+    lastStateJob = { args, signature }
     if (!queue.some((j) => j.kind === 'state')) {
       queue.unshift({ kind: 'state', args, signature })
     }
+  }
+
+  /**
+   * session_ready was rejected. Disable it for the process (and turn
+   * events too when the subcommand itself is missing), drop queued
+   * session_ready reports, and resend the last state report — flagless
+   * if turn events just died — unless a newer state report is already
+   * queued, which supersedes it. The resend goes to the head of the
+   * queue: it re-asserts the state as of the rejected ready signal,
+   * ahead of anything queued behind that signal.
+   */
+  const disableSessionReady = (alsoTurnEvents: boolean): void => {
+    sessionReadySupported = false
+    for (let i = queue.length - 1; i >= 0; i--) {
+      if (queue[i].kind === 'session-ready') queue.splice(i, 1)
+    }
+    if (alsoTurnEvents && turnEventsSupported) {
+      // Drops queued turn events; its state-resend path only applies
+      // when the failed job was itself a state report, so the resend
+      // below is the one that runs here.
+      disableTurnEvents({ kind: 'session-ready', args: [] })
+    }
+    if (!lastStateJob) return
+    if (queue.some((j) => j.kind === 'state')) return
+    const args = turnEventsSupported
+      ? lastStateJob.args
+      : lastStateJob.args.filter((arg) => arg !== '--turn-events')
+    const signature = args.join('\u0000')
+    lastStateSignature = signature
+    lastStateJob = { args, signature }
+    queue.unshift({ kind: 'state', args, signature })
   }
 
   const pump = (): void => {
@@ -301,32 +398,36 @@ export const createHerdrClient = (deps: HerdrClientDeps = {}): HerdrClient => {
       job.kind === 'state' && !turnEventsSupported
         ? job.args.filter((arg) => arg !== '--turn-events')
         : job.args
+    const handleResult = (result: HerdrRunResult): void => {
+      if (job.kind === 'session-ready') {
+        if (sessionReadySupported && isSessionReadyUnsupported(result)) {
+          disableSessionReady(isTurnSubcommandUnsupported(result))
+        }
+        return
+      }
+      if (
+        turnEventsSupported &&
+        (job.kind === 'turn-event' || job.kind === 'state') &&
+        isTurnEventsUnsupported(result)
+      ) {
+        disableTurnEvents(job)
+      }
+    }
+    // A session_ready queued before it was disabled (e.g. a state
+    // report's --turn-events rejection landed first) never spawns.
+    if (job.kind === 'session-ready' && !sessionReadySupported) {
+      clearTimeout(timer)
+      finish()
+      return
+    }
     Promise.resolve()
       .then(() => run(binPath as string, withSeq(args)))
-      .then(
-        (result) => {
-          if (
-            turnEventsSupported &&
-            (job.kind === 'turn-event' || job.kind === 'state') &&
-            isTurnEventsUnsupported(result)
-          ) {
-            disableTurnEvents(job)
-          }
-        },
-        (error: unknown) => {
-          // An injected runner may surface the CLI error by throwing.
-          if (
-            turnEventsSupported &&
-            (job.kind === 'turn-event' || job.kind === 'state') &&
-            isTurnEventsUnsupported({
-              errorMessage:
-                error instanceof Error ? error.message : String(error),
-            })
-          ) {
-            disableTurnEvents(job)
-          }
-        },
-      )
+      .then(handleResult, (error: unknown) => {
+        // An injected runner may surface the CLI error by throwing.
+        handleResult({
+          errorMessage: error instanceof Error ? error.message : String(error),
+        })
+      })
       .then(() => {
         clearTimeout(timer)
         finish()
@@ -344,22 +445,30 @@ export const createHerdrClient = (deps: HerdrClientDeps = {}): HerdrClient => {
       const pending = queue.findIndex((j) => j.kind === 'session')
       if (pending >= 0) queue.splice(pending, 1)
       queue.push(job)
-    } else if (job.kind === 'turn-event') {
+    } else if (job.kind === 'turn-event' || job.kind === 'session-ready') {
       // Turn events are the lifecycle record: never coalesced, never
       // dropped, dispatched in order with everything else so the
-      // shared --seq orders them against state reports.
+      // shared --seq orders them against state reports. session_ready
+      // is likewise ordered, not coalesced (the caller gates it to
+      // once per chat-surface entry); unlike a terminal turn event a
+      // queued one is dropped by release below — leaving is not ready.
       queue.push(job)
     } else {
-      // Release supersedes queued state/session reports and is never
-      // dropped — but queued turn events (above all a terminal
-      // turn_completed) still go out ahead of it.
+      // Release supersedes queued state/session/session-ready reports
+      // and is never dropped — but queued turn events (above all a
+      // terminal turn_completed) still go out ahead of it.
       for (let i = queue.length - 1; i >= 0; i--) {
-        if (queue[i].kind === 'state' || queue[i].kind === 'session') {
+        if (
+          queue[i].kind === 'state' ||
+          queue[i].kind === 'session' ||
+          queue[i].kind === 'session-ready'
+        ) {
           queue.splice(i, 1)
         }
       }
       queue.push(job)
       lastStateSignature = null
+      lastStateJob = null
     }
     pump()
   }
@@ -403,6 +512,7 @@ export const createHerdrClient = (deps: HerdrClientDeps = {}): HerdrClient => {
       }
       args.push(...resumeArgs(opts.resumeArgv))
       const signature = args.join('\u0000')
+      lastStateJob = { args, signature }
       if (signature === lastStateSignature) return
       lastStateSignature = signature
       enqueue({ kind: 'state', args, signature })
@@ -448,6 +558,28 @@ export const createHerdrClient = (deps: HerdrClientDeps = {}): HerdrClient => {
       enqueue({ kind: 'turn-event', args })
     },
 
+    reportSessionReady() {
+      if (!enabled || !sessionReadySupported) return
+      released = false
+      // Same subcommand and LD-scrubbed reporter as turn events, but
+      // no --turn-id: readiness is a session property, not a turn's.
+      // --seq is appended at dispatch, shared with every other report.
+      enqueue({
+        kind: 'session-ready',
+        args: [
+          'pane',
+          'report-turn-event',
+          paneId as string,
+          '--source',
+          SOURCE,
+          '--agent',
+          AGENT,
+          '--event',
+          'session_ready',
+        ],
+      })
+    },
+
     release() {
       if (!enabled || released) return Promise.resolve()
       released = true
@@ -478,6 +610,7 @@ export const createHerdrClient = (deps: HerdrClientDeps = {}): HerdrClient => {
         }
       }
       lastStateSignature = null
+      lastStateJob = null
       return new Promise<void>((resolve) => {
         const timer = setTimeout(resolve, timeoutMs)
         timer.unref?.()

@@ -54,6 +54,7 @@ describe('herdr client env detection', () => {
     client.reportState('working')
     client.reportSession('chat-1', ['freebuff', '--continue', 'chat-1'])
     client.reportTurnEvent('turn_started', 'turn-1')
+    client.reportSessionReady()
     await client.release()
     expect(calls).toEqual([])
   })
@@ -508,6 +509,7 @@ describe('herdr turn events', () => {
     // No further turn events are attempted, and state reports no
     // longer declare the capability this herdr does not have.
     client.reportTurnEvent('turn_completed', 't1', { outcome: 'done' })
+    client.reportSessionReady()
     client.reportState('idle')
     await flush()
     await client.release()
@@ -545,6 +547,7 @@ describe('herdr turn events', () => {
     // Turn events are not attempted against this herdr, identical
     // state reports still dedupe, and release still works.
     client.reportTurnEvent('turn_started', 't1')
+    client.reportSessionReady()
     client.reportState('working', { message: 'Starting' })
     await flush()
     expect(calls).toHaveLength(2)
@@ -574,6 +577,263 @@ describe('herdr turn events', () => {
       'report-agent',
     ])
     expect(calls[2].args).toContain('--turn-events')
+  })
+})
+
+describe('herdr session_ready', () => {
+  test('argv has no --turn-id and shares the monotonic seq', async () => {
+    const { calls, run } = recordingRunner()
+    const client = createHerdrClient({
+      env: ENABLED_ENV,
+      run,
+      now: () => 1_700_000_000_000,
+    })
+    client.reportState('idle')
+    client.reportSessionReady()
+    client.reportTurnEvent('prompt_accepted', 't1')
+    client.reportState('working')
+    await flush()
+    expect(calls[1].args).toEqual([
+      'pane',
+      'report-turn-event',
+      'w1:p1',
+      '--source',
+      'freebuff',
+      '--agent',
+      'freebuff',
+      '--event',
+      'session_ready',
+      '--seq',
+      '1700000000001',
+    ])
+    expect(calls[1].args).not.toContain('--turn-id')
+    const seqs = calls.map(seqOf)
+    for (let i = 1; i < seqs.length; i++) {
+      expect(seqs[i]).toBeGreaterThan(seqs[i - 1])
+    }
+  })
+
+  test('old herdr rejecting the session_ready value: session_ready off, turn events and state continue, state resent', async () => {
+    const calls: Call[] = []
+    const run = async (binPath: string, args: string[]) => {
+      calls.push({ binPath, args })
+      if (args.includes('session_ready')) {
+        return {
+          stderr:
+            "error: invalid value 'session_ready' for '--event <EVENT>'\n",
+          errorMessage: 'Command failed: herdr pane report-turn-event',
+        }
+      }
+      return undefined
+    }
+    const client = createHerdrClient({ env: ENABLED_ENV, run })
+    client.reportState('idle')
+    client.reportSessionReady()
+    client.reportSessionReady() // queued: dropped on disable
+    await flush()
+    // The last state went out again (this herdr never got a usable
+    // ready signal), still declaring turn-event capability.
+    expect(
+      calls.map((c) =>
+        c.args[1] === 'report-turn-event'
+          ? c.args[c.args.indexOf('--event') + 1]
+          : c.args[c.args.indexOf('--state') + 1],
+      ),
+    ).toEqual(['idle', 'session_ready', 'idle'])
+    expect(calls[2].args).toContain('--turn-events')
+    expect(seqOf(calls[2])).toBeGreaterThan(seqOf(calls[1]))
+    // No further session_ready attempts; turn events still work and
+    // state reporting is unbroken (identical idle still dedupes
+    // against the resent report).
+    client.reportSessionReady()
+    client.reportTurnEvent('turn_started', 't1')
+    client.reportState('idle')
+    client.reportState('working')
+    await flush()
+    await client.release()
+    expect(
+      calls.map((c) =>
+        c.args[1] === 'report-turn-event'
+          ? c.args[c.args.indexOf('--event') + 1]
+          : c.args[1] === 'release-agent'
+            ? 'release'
+            : c.args[c.args.indexOf('--state') + 1],
+      ),
+    ).toEqual([
+      'idle',
+      'session_ready',
+      'idle',
+      'turn_started',
+      'working',
+      'release',
+    ])
+    expect(calls.filter((c) => c.args.includes('session_ready'))).toHaveLength(
+      1,
+    )
+  })
+
+  test('old herdr requiring --turn-id: session_ready off, turn events continue', async () => {
+    const calls: Call[] = []
+    const run = async (binPath: string, args: string[]) => {
+      calls.push({ binPath, args })
+      if (args.includes('session_ready')) {
+        return {
+          stderr:
+            'error: the following required arguments were not provided:\n  --turn-id <TURN_ID>\n',
+        }
+      }
+      return undefined
+    }
+    const client = createHerdrClient({ env: ENABLED_ENV, run })
+    client.reportState('idle')
+    client.reportSessionReady()
+    await flush()
+    client.reportSessionReady()
+    client.reportTurnEvent('turn_started', 't1')
+    await flush()
+    expect(
+      calls.map((c) =>
+        c.args[1] === 'report-turn-event'
+          ? c.args[c.args.indexOf('--event') + 1]
+          : c.args[c.args.indexOf('--state') + 1],
+      ),
+    ).toEqual(['idle', 'session_ready', 'idle', 'turn_started'])
+  })
+
+  test('old herdr without report-turn-event: session_ready rejection disables both, state resent flagless', async () => {
+    const calls: Call[] = []
+    const run = async (binPath: string, args: string[]) => {
+      calls.push({ binPath, args })
+      if (args[1] === 'report-turn-event') {
+        return {
+          stderr: "error: unrecognized subcommand 'report-turn-event'\n",
+        }
+      }
+      return undefined
+    }
+    const client = createHerdrClient({ env: ENABLED_ENV, run })
+    client.reportState('idle')
+    client.reportSessionReady()
+    await flush()
+    // State resent without --turn-events; neither session_ready nor
+    // turn events are attempted again.
+    expect(calls.map((c) => c.args[1])).toEqual([
+      'report-agent',
+      'report-turn-event',
+      'report-agent',
+    ])
+    expect(calls[0].args).toContain('--turn-events')
+    expect(calls[2].args).not.toContain('--turn-events')
+    expect(calls[2].args[calls[2].args.indexOf('--state') + 1]).toBe('idle')
+    client.reportSessionReady()
+    client.reportTurnEvent('turn_started', 't1')
+    client.reportState('working')
+    await flush()
+    await client.release()
+    expect(calls.map((c) => c.args[1])).toEqual([
+      'report-agent',
+      'report-turn-event',
+      'report-agent',
+      'report-agent',
+      'release-agent',
+    ])
+    expect(calls[3].args).not.toContain('--turn-events')
+  })
+
+  test('transient session_ready failures do not disable it or resend state', async () => {
+    const calls: Call[] = []
+    let failuresLeft = 1
+    const run = async (binPath: string, args: string[]) => {
+      calls.push({ binPath, args })
+      if (args.includes('session_ready') && failuresLeft-- > 0) {
+        return { stderr: 'failed to connect to herdr socket' }
+      }
+      return undefined
+    }
+    const client = createHerdrClient({ env: ENABLED_ENV, run })
+    client.reportState('idle')
+    client.reportSessionReady()
+    await flush()
+    client.reportSessionReady()
+    await flush()
+    expect(
+      calls.map((c) =>
+        c.args[1] === 'report-turn-event'
+          ? c.args[c.args.indexOf('--event') + 1]
+          : c.args[c.args.indexOf('--state') + 1],
+      ),
+    ).toEqual(['idle', 'session_ready', 'session_ready'])
+  })
+
+  test('no state resend when a newer state report is already queued', async () => {
+    const calls: Call[] = []
+    const gates: Array<(result?: { stderr: string }) => void> = []
+    const run = (binPath: string, args: string[]) => {
+      calls.push({ binPath, args })
+      return new Promise<{ stderr: string } | void>((resolve) =>
+        gates.push(resolve),
+      )
+    }
+    const releaseNext = async (result?: { stderr: string }) => {
+      gates.shift()?.(result)
+      for (let i = 0; i < 12; i++) await Promise.resolve()
+    }
+    const client = createHerdrClient({ env: ENABLED_ENV, run })
+    client.reportState('idle') // in flight
+    client.reportSessionReady() // queued
+    client.reportState('working') // queued behind it: supersedes resend
+    await releaseNext() // idle settles, session_ready dispatched
+    await releaseNext({
+      stderr: "error: unknown event 'session_ready'\n",
+    }) // rejected: working already queued, no idle resend inserted
+    await releaseNext() // working settles
+    expect(
+      calls.map((c) =>
+        c.args[1] === 'report-turn-event'
+          ? c.args[c.args.indexOf('--event') + 1]
+          : c.args[c.args.indexOf('--state') + 1],
+      ),
+    ).toEqual(['idle', 'session_ready', 'working'])
+    client.reportSessionReady()
+    await flush()
+    expect(calls).toHaveLength(3)
+  })
+
+  test('rejection before any state report: disabled, nothing to resend', async () => {
+    const calls: Call[] = []
+    const run = async (binPath: string, args: string[]) => {
+      calls.push({ binPath, args })
+      // Thrown CLI error (injected-runner style) counts too.
+      throw new Error("error: unknown event 'session_ready'")
+    }
+    const client = createHerdrClient({ env: ENABLED_ENV, run })
+    client.reportSessionReady()
+    await flush()
+    client.reportSessionReady()
+    client.reportState('idle')
+    await flush()
+    expect(calls.map((c) => c.args[1])).toEqual([
+      'report-turn-event',
+      'report-agent',
+    ])
+    expect(calls[1].args).toContain('--turn-events')
+  })
+
+  test('release drops a queued session_ready; releaseNow does not spawn it', async () => {
+    const { calls, run, releaseNext } = gatedRunner()
+    const client = createHerdrClient({ env: ENABLED_ENV, run })
+    client.reportState('idle') // in flight, gated
+    await flush()
+    client.reportSessionReady() // queued behind it
+    const released = client.releaseNow()
+    expect(calls.map((c) => c.args[1])).toEqual([
+      'report-agent',
+      'release-agent',
+    ])
+    await releaseNext()
+    await releaseNext()
+    await released
+    expect(calls).toHaveLength(2)
   })
 })
 

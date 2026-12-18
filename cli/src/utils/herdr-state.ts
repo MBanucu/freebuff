@@ -22,6 +22,16 @@
  * with no accepted/open turn (login gate, project picker, trust
  * prompt) are state-only and emit no turn events.
  *
+ * session_ready is the separate input-readiness signal: emitted once
+ * when the chat surface first reads settled-idle with no open,
+ * pending or deferred turn (after turn_completed and the idle state
+ * report), never on starting/login/project-picker/trust, blocked, or
+ * a working/queued turn, and not again on every idle/render or turn
+ * end within the same chat-surface entry. Leaving the chat surface
+ * (login, project picker, starting) re-arms it, so returning to a
+ * ready chat surface re-emits it. The shared gate carries the
+ * emitted flag across same-surface restarts.
+ *
  * The queue/admission phase is part of derivation: between Enter and
  * sendMessage claiming the chain, every chat-store flag reads idle,
  * so without the queue snapshot the pane flickers idle after submit.
@@ -412,6 +422,13 @@ export type HerdrReportGate = {
    * prompt's message may not be appended yet at chain start) is never
    * reused for the next turn. */
   lastTurnId: string | null
+  /**
+   * session_ready already emitted for this chat-surface entry.
+   * Cleared when a non-chat surface (starting/login/project-picker)
+   * takes over, so returning to ready chat re-emits; untouched by
+   * working/blocked/idle cycles within the chat surface.
+   */
+  sessionReadyEmitted: boolean
 }
 
 export const createHerdrReportGate = (): HerdrReportGate => ({
@@ -423,6 +440,7 @@ export const createHerdrReportGate = (): HerdrReportGate => ({
   knownQueuedIds: [],
   processingTurnId: null,
   lastTurnId: null,
+  sessionReadyEmitted: false,
 })
 
 /**
@@ -486,6 +504,10 @@ export const startHerdrStateReporting = (deps: {
     deps.cancelScheduled ??
     ((handle) => clearTimeout(handle as ReturnType<typeof setTimeout>))
   const gate = deps.gate ?? createHerdrReportGate()
+  // Leaving the chat surface re-arms session_ready: the next ready
+  // chat entry announces itself again. A same-surface (chat) restart
+  // keeps the flag, so renders/effect re-runs never re-emit.
+  if (surface !== 'chat') gate.sessionReadyEmitted = false
   const generateTurnId =
     deps.generateTurnId ?? (() => `turn-${crypto.randomUUID()}`)
 
@@ -787,6 +809,21 @@ export const startHerdrStateReporting = (deps: {
       message: derived.message,
       ...herdrSessionReportOptions(session?.getChatId(), getCwd?.()),
     })
+    // session_ready: chat surface, settled idle (the debounce-held
+    // path returned above), and no turn open/pending/deferred — the
+    // input is genuinely ready. Once per chat-surface entry; the
+    // idle report precedes it so herdr sees state, then readiness.
+    if (
+      surface === 'chat' &&
+      derived.state === 'idle' &&
+      !gate.sessionReadyEmitted &&
+      !gate.openTurn &&
+      gate.pendingTurns.length === 0 &&
+      gate.deferredTurns.length === 0
+    ) {
+      gate.sessionReadyEmitted = true
+      client.reportSessionReady()
+    }
   }
 
   report()

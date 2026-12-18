@@ -70,6 +70,7 @@ herdr pane report-turn-event <pane_id> --source freebuff --agent freebuff \
 | `turn_blocked`    | The open turn blocks: `--kind question\|permission\|auth`                       |
 | `turn_resumed`    | The blocked sub-state clears and the turn continues                             |
 | `turn_completed`  | The turn ends: `--outcome done\|error\|cancelled`, before the idle state report |
+| `session_ready`   | Chat surface up and input ready (no `--turn-id`); see below                     |
 
 Queued prompts each keep their own turn: a prompt removed before it
 starts completes as `cancelled`, and completion with prompts queued
@@ -98,6 +99,28 @@ subcommand/flag is detected from its unknown-command error: turn
 events disable themselves for the process and state reporting
 continues without `--turn-events`, so Freebuff can upgrade ahead of
 herdr.
+
+`session_ready` is the input-readiness signal, separate from idle
+(which also fires after every turn): it is emitted once when the chat
+surface first reads settled-idle with no turn open, pending or
+deferred — after `turn_completed` and the idle state report — and
+never while starting, at the login gate, project picker or
+repository-trust prompt, blocked, or working/queued. It does not
+re-fire on every idle/render or turn end within the same chat-surface
+entry; leaving the chat surface (login, project picker, starting)
+re-arms it, so returning to a ready chat surface re-emits it:
+
+```bash
+herdr pane report-turn-event <pane_id> --source freebuff --agent freebuff \
+  --event session_ready --seq <n>
+```
+
+An older herdr that knows turn events but rejects the `session_ready`
+value (or demands a `--turn-id`) disables only `session_ready` for
+the process: turn events and state reporting continue, and the last
+state report is resent so the pane still gets a usable ready/idle
+signal. A herdr without `report-turn-event` at all disables both, as
+above.
 
 ## Install
 

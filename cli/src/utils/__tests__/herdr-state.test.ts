@@ -156,7 +156,8 @@ const recordingClient = (enabled = true) => {
     turnId: string
     opts?: HerdrTurnEventOptions
   }> = []
-  /** State reports and turn events interleaved, for ordering asserts. */
+  let sessionReadyCount = 0
+  /** State reports and events interleaved, for ordering asserts. */
   const log: string[] = []
   const client: HerdrClient = {
     enabled,
@@ -170,10 +171,21 @@ const recordingClient = (enabled = true) => {
       turnEvents.push({ event, turnId, opts })
       log.push(`event:${event}`)
     },
+    reportSessionReady: () => {
+      sessionReadyCount++
+      log.push('event:session_ready')
+    },
     release: async () => {},
     releaseNow: async () => {},
   }
-  return { client, reports, sessionReports, turnEvents, log }
+  return {
+    client,
+    reports,
+    sessionReports,
+    turnEvents,
+    log,
+    sessionReadyCount: () => sessionReadyCount,
+  }
 }
 
 describe('startHerdrStateReporting', () => {
@@ -328,7 +340,7 @@ describe('startHerdrStateReporting', () => {
   })
 
   test('disabled client: no reports, no subscriptions', () => {
-    const { client, reports } = recordingClient(false)
+    const { client, reports, sessionReadyCount } = recordingClient(false)
     const chatStore = fakeStore(idleChat)
     const stop = startHerdrStateReporting({
       surface: 'chat',
@@ -337,6 +349,7 @@ describe('startHerdrStateReporting', () => {
       loginStore: fakeStore<HerdrLoginSnapshot>({ error: null }),
     })
     expect(reports).toEqual([])
+    expect(sessionReadyCount()).toBe(0)
     expect(chatStore.listenerCount()).toBe(0)
     stop()
   })
@@ -567,8 +580,8 @@ describe('turn lifecycle in startHerdrStateReporting', () => {
         scheduledRef.fn = null
       },
     })
-    // Initial idle: no turn, no events.
-    expect(log).toEqual(['state:idle'])
+    // Initial idle: session ready, no turn events.
+    expect(log).toEqual(['state:idle', 'event:session_ready'])
 
     chatStore.set({
       ...idleChat,
@@ -584,6 +597,7 @@ describe('turn lifecycle in startHerdrStateReporting', () => {
     })
     expect(log).toEqual([
       'state:idle',
+      'event:session_ready',
       'event:prompt_accepted',
       'event:turn_started',
       'state:working',
@@ -651,6 +665,7 @@ describe('turn lifecycle in startHerdrStateReporting', () => {
     })
     expect(log).toEqual([
       'state:idle',
+      'event:session_ready',
       'event:prompt_accepted',
       'event:turn_started',
       'state:working',
@@ -840,12 +855,18 @@ describe('turn lifecycle in startHerdrStateReporting', () => {
       turnId: 'm1',
       opts: { outcome: 'done' },
     })
-    expect(log.at(-1)).toBe('state:idle')
+    // First settled idle of this chat-surface entry: session ready
+    // follows the idle report (and turn_completed precedes both).
+    expect(log.slice(-3)).toEqual([
+      'event:turn_completed',
+      'state:idle',
+      'event:session_ready',
+    ])
     stopThird()
   })
 
   test('login/project-picker blocked with no open turn emits no turn events', () => {
-    const { client, turnEvents, reports } = recordingClient()
+    const { client, turnEvents, reports, sessionReadyCount } = recordingClient()
     const chatStore = fakeStore(idleChat)
     const loginStore = fakeStore<HerdrLoginSnapshot>({ error: null })
     const stopLogin = startHerdrStateReporting({
@@ -856,6 +877,7 @@ describe('turn lifecycle in startHerdrStateReporting', () => {
       idleDelayMs: 0,
     })
     loginStore.set({ error: 'invalid' })
+    expect(sessionReadyCount()).toBe(0)
     stopLogin()
     const stopPicker = startHerdrStateReporting({
       surface: 'project-picker',
@@ -865,6 +887,7 @@ describe('turn lifecycle in startHerdrStateReporting', () => {
       idleDelayMs: 0,
     })
     stopPicker()
+    expect(sessionReadyCount()).toBe(0)
     const stopChat = startHerdrStateReporting({
       surface: 'chat',
       client,
@@ -874,6 +897,8 @@ describe('turn lifecycle in startHerdrStateReporting', () => {
     })
     stopChat()
     expect(turnEvents).toEqual([])
+    // Chat surface reached and idle: exactly one session_ready.
+    expect(sessionReadyCount()).toBe(1)
     expect(reports.map((r) => r.state)).toEqual([
       'blocked',
       'blocked',
@@ -1021,6 +1046,7 @@ describe('queue turn lifecycle', () => {
     // Enqueue alone: accepted + working, no chain flag yet.
     expect(log).toEqual([
       'state:idle',
+      'event:session_ready',
       'event:prompt_accepted',
       'state:working',
     ])
@@ -1282,6 +1308,169 @@ describe('queue turn lifecycle', () => {
       turnId: 'q1',
       opts: undefined,
     })
+    stop()
+  })
+})
+
+describe('session_ready in startHerdrStateReporting', () => {
+  test('once on ready chat entry; not on every idle, turn end, or blocked return', () => {
+    const { client, log, sessionReadyCount } = recordingClient()
+    const chatStore = fakeStore<HerdrChatSnapshot>({
+      ...idleChat,
+      messages: [{ id: 'msg-1', variant: 'user' }],
+    })
+    const loginStore = fakeStore<HerdrLoginSnapshot>({ error: null })
+    const gate = createHerdrReportGate()
+    const deps = { client, chatStore, loginStore, gate, idleDelayMs: 0 }
+
+    // Starting / login / project-picker (the pre-chat surfaces; the
+    // repository-trust prompt likewise reports blocked before the app
+    // mounts) never emit session_ready.
+    for (const surface of ['starting', 'login', 'project-picker'] as const) {
+      startHerdrStateReporting({ surface, ...deps })()
+      expect(sessionReadyCount()).toBe(0)
+    }
+
+    const stop = startHerdrStateReporting({ surface: 'chat', ...deps })
+    expect(sessionReadyCount()).toBe(1)
+    expect(log.slice(-2)).toEqual(['state:idle', 'event:session_ready'])
+
+    // Repeated idle observations / renders do not re-emit.
+    chatStore.set({ ...idleChat, messages: [{ id: 'msg-1', variant: 'user' }] })
+    chatStore.set(idleChat)
+    expect(sessionReadyCount()).toBe(1)
+
+    // A working turn ending in idle is announced by turn_completed,
+    // not by another session_ready.
+    chatStore.set({
+      ...idleChat,
+      isChainInProgress: true,
+      messages: [{ id: 'msg-1', variant: 'user' }],
+    })
+    expect(sessionReadyCount()).toBe(1)
+    chatStore.set({
+      ...idleChat,
+      messages: [
+        { id: 'msg-1', variant: 'user' },
+        { id: 'ai-1', variant: 'ai' },
+      ],
+    })
+    expect(sessionReadyCount()).toBe(1)
+
+    // Blocked (ask-user) within the chat surface, then idle again:
+    // still the same chat-surface entry, no re-emit.
+    chatStore.set({
+      ...idleChat,
+      isChainInProgress: true,
+      askUserState: { questions: [] },
+      messages: [{ id: 'msg-2', variant: 'user' }],
+    })
+    chatStore.set({
+      ...idleChat,
+      messages: [
+        { id: 'msg-2', variant: 'user' },
+        { id: 'ai-2', variant: 'ai' },
+      ],
+    })
+    expect(sessionReadyCount()).toBe(1)
+    stop()
+  })
+
+  test('re-emits when returning to ready chat after leaving the surface', () => {
+    const { client, sessionReadyCount } = recordingClient()
+    const chatStore = fakeStore(idleChat)
+    const loginStore = fakeStore<HerdrLoginSnapshot>({ error: null })
+    const gate = createHerdrReportGate()
+    const deps = { client, chatStore, loginStore, gate, idleDelayMs: 0 }
+
+    startHerdrStateReporting({ surface: 'chat', ...deps })()
+    expect(sessionReadyCount()).toBe(1)
+    // Same-surface restart (effect re-run / render) is not a return.
+    startHerdrStateReporting({ surface: 'chat', ...deps })()
+    expect(sessionReadyCount()).toBe(1)
+
+    for (const surface of ['login', 'project-picker', 'starting'] as const) {
+      startHerdrStateReporting({ surface, ...deps })()
+      const before = sessionReadyCount()
+      startHerdrStateReporting({ surface: 'chat', ...deps })()
+      expect(sessionReadyCount()).toBe(before + 1)
+    }
+    expect(sessionReadyCount()).toBe(4)
+  })
+
+  test('no emit while working/blocked or idle-debounce-held; emits on settled idle', () => {
+    const { client, log, sessionReadyCount } = recordingClient()
+    const chatStore = fakeStore<HerdrChatSnapshot>({
+      ...idleChat,
+      isChainInProgress: true,
+      messages: [{ id: 'msg-1', variant: 'user' }],
+    })
+    const scheduledRef: { fn: (() => void) | null } = { fn: null }
+    const stop = startHerdrStateReporting({
+      surface: 'chat',
+      client,
+      chatStore,
+      loginStore: fakeStore<HerdrLoginSnapshot>({ error: null }),
+      schedule: (fn) => {
+        scheduledRef.fn = fn
+        return fn
+      },
+      cancelScheduled: () => {
+        scheduledRef.fn = null
+      },
+    })
+    expect(sessionReadyCount()).toBe(0)
+    // Blocked mid-turn: still not ready.
+    chatStore.set({
+      ...idleChat,
+      isChainInProgress: true,
+      askUserState: { questions: [] },
+      messages: [{ id: 'msg-1', variant: 'user' }],
+    })
+    expect(sessionReadyCount()).toBe(0)
+    // Idle read, but debounce-held: a flicker must not announce ready.
+    chatStore.set({
+      ...idleChat,
+      messages: [
+        { id: 'msg-1', variant: 'user' },
+        { id: 'ai-1', variant: 'ai' },
+      ],
+    })
+    expect(sessionReadyCount()).toBe(0)
+    scheduledRef.fn?.()
+    expect(sessionReadyCount()).toBe(1)
+    expect(log.slice(-3)).toEqual([
+      'event:turn_completed',
+      'state:idle',
+      'event:session_ready',
+    ])
+    stop()
+  })
+
+  test('no emit while a prompt is queued; emits once the queue drains to idle', () => {
+    const { client, sessionReadyCount } = recordingClient()
+    const queueStore = fakeStore<HerdrQueueSnapshot>({
+      queuedIds: ['q1'],
+      queuePaused: false,
+      processing: false,
+      streamStatus: 'idle',
+    })
+    const stop = startHerdrStateReporting({
+      surface: 'chat',
+      client,
+      chatStore: fakeStore(idleChat),
+      loginStore: fakeStore<HerdrLoginSnapshot>({ error: null }),
+      queueStore,
+      idleDelayMs: 0,
+    })
+    expect(sessionReadyCount()).toBe(0)
+    queueStore.set({
+      queuedIds: [],
+      queuePaused: false,
+      processing: false,
+      streamStatus: 'idle',
+    })
+    expect(sessionReadyCount()).toBe(1)
     stop()
   })
 })
