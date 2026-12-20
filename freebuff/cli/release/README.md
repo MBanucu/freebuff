@@ -70,3 +70,9 @@ See the [Privacy Policy](https://freebuff.com/privacy-policy) for complete detai
 - [Buffy Personal AI Assistant](https://freebuff.com/buffy)
 - [Trust & safety](https://freebuff.com/trust)
 - [GitHub](https://github.com/CodebuffAI/freebuff)
+### Termux (Android, arm64)
+
+`npm install -g freebuff` works in [Termux](https://termux.dev) on arm64
+phones: the launcher downloads the `android-arm64` build, a musl binary
+bundled with its loader and libraries (Termux's bionic libc cannot run the
+glibc Linux build).
