@@ -7,21 +7,21 @@
 }:
 
 let
-  version = "0.2.39-herdr.13";
+  version = "0.2.39-herdr.14";
   sources = {
     x86_64-linux = {
       asset = "freebuff-linux-x64.tar.gz";
-      sha256 = "b3b2684081eed3f5213d1ef47ce0823de1339dbce86d43f024951d0287e68038";
+      sha256 = "fc4d386ca004803dcb7b03b0521db4fe615b6f0327fe432b47ade4bbad60f8c3";
       loader = "ld-linux-x86-64.so.2";
     };
     aarch64-linux = {
       asset = "freebuff-linux-arm64.tar.gz";
-      sha256 = "faad427df47bf8e8a063c95888a2ec784bffd5815a8ae5b4252b54e547c1c5f6";
+      sha256 = "ceaf79f43e37e68afcb16616c6938c422b94723676e5b3521077dbf7bcbd0a24";
       loader = "ld-linux-aarch64.so.1";
     };
     aarch64-darwin = {
       asset = "freebuff-darwin-arm64.tar.gz";
-      sha256 = "3e7233bfe92b8ab5008093ab774f760993b9677d804096dbebc8f8aabc27e7d3";
+      sha256 = "e5c5bf8b596ab02159a0c8fddd98b44c44e5906dca1301d1ae079e83129eaa8a";
       loader = null;
     };
   };
