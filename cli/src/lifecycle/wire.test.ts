@@ -68,7 +68,7 @@ describe('deriveLifecycleState', () => {
     expect(deriveLifecycleState({ ...base, sessionReady: true })).toBe('idle')
   })
 
-  test('before session_ready, blocked and working still derive', () => {
+  test('before session_ready, blocked derives but working is silence', () => {
     expect(
       deriveLifecycleState({ ...base, sessionReady: false, askUser: true }),
     ).toBe('blocked')
@@ -79,9 +79,20 @@ describe('deriveLifecycleState', () => {
         sessionStatus: 'takeover_prompt',
       }),
     ).toBe('blocked')
+    // Admission/chain activity resolving during startup is not a
+    // turn yet: no working before session_ready. The same signal
+    // after readiness derives working (base has sessionReady: true).
     expect(
       deriveLifecycleState({ ...base, sessionReady: false, streamingCount: 1 }),
-    ).toBe('working')
+    ).toBeUndefined()
+    expect(
+      deriveLifecycleState({
+        ...base,
+        sessionReady: false,
+        chainInProgress: true,
+      }),
+    ).toBeUndefined()
+    expect(deriveLifecycleState({ ...base, streamingCount: 1 })).toBe('working')
   })
 
   test('no session id reports nothing', () => {
