@@ -16,6 +16,7 @@ import { getProjectRoot, startNewChat } from './project-files'
 import { useChatHistoryStore } from './state/chat-history-store'
 import { stopActiveRun } from './utils/active-run'
 import { useChatStore } from './state/chat-store'
+import { useLifecycleWire } from './lifecycle/wire'
 import type { TopBannerType } from './types/store'
 import { useByokSelectionStore } from './utils/byok'
 import { findGitRoot } from './utils/git'
@@ -201,6 +202,20 @@ export const App = ({
     }
     // 4xx client errors (401, 403, etc.) keep 'ok' - network is fine, just auth failed
   }
+
+  // Generic lifecycle wiring: store-derived events for external consumers,
+  // a strict no-op unless a subscriber or sink is configured. See
+  // docs/lifecycle-events.md.
+  const loginGateVisible =
+    requireAuth !== null &&
+    isAuthenticated === false &&
+    !hasSelectedByokConnection &&
+    authStatus === 'ok'
+  useLifecycleWire({
+    cwd: () => getProjectRoot(),
+    chatSurfaceActive: () =>
+      !showProjectPicker && !loginGateVisible && !showChatHistory,
+  })
 
   // Render project picker FIRST when at home directory or outside a project.
   // This deliberately precedes the login/auth and free-session gates so the
