@@ -35,9 +35,11 @@ export interface LifecycleStateInput {
   runningBashCount: number
   /**
    * session_ready already emitted for this session. Before that,
-   * startup derives no idle: the first state report is the idle
-   * after session_ready. Blocked/working still derive, since a
-   * genuine blocked surface or turn activity must not be silenced.
+   * startup derives neither idle nor working: admission/chain
+   * activity resolving during startup is not a turn yet, and the
+   * first state report is the idle after session_ready. Blocked
+   * still derives, since a genuine blocked surface must not be
+   * silenced.
    */
   sessionReady: boolean
 }
@@ -47,8 +49,8 @@ export interface LifecycleStateInput {
  * blocked > working > idle. Working derives only from turn activity, so
  * an active session awaiting input reads idle, and a finished turn
  * returns to idle as soon as its activity signals clear. Before
- * session_ready, idle is suppressed (undefined): startup reports
- * nothing until session_ready, then idle.
+ * session_ready, idle and working are suppressed (undefined):
+ * startup reports nothing until session_ready, then idle.
  */
 export function deriveLifecycleState(
   input: LifecycleStateInput,
@@ -61,6 +63,7 @@ export function deriveLifecycleState(
   ) {
     return 'blocked'
   }
+  if (!input.sessionReady) return undefined
   if (
     input.chainInProgress ||
     input.streamingCount > 0 ||
@@ -71,7 +74,6 @@ export function deriveLifecycleState(
   ) {
     return 'working'
   }
-  if (!input.sessionReady) return undefined
   return 'idle'
 }
 
