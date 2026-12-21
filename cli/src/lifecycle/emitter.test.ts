@@ -259,9 +259,6 @@ describe('lifecycle emitter', () => {
       emitter.emit({ type: 'turn_completed', turnId: 't1', outcome: 'error' });
       emitter.emit({ type: 'turn_completed', turnId: 't2', outcome: 'done' });
 
-      // The duplicate suppression targets only turn_completed. All other event
-      // types remain emitted. The subscriber therefore sees the expected two
-      // turn_completed events plus no other events.
       expect(seen).toHaveLength(2);
       expect(seen).toEqual([
         { turnId: 't1', outcome: 'done' },

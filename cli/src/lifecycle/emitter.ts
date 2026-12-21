@@ -20,7 +20,8 @@
 
 import { writeSync } from 'node:fs';
 import { createConnection, type Socket } from 'node:net';
-import { start } from 'node:perf_hooks';
+import { performance } from 'node:perf_hooks';
+import { setTimeout as nodeSetTimeout, clearTimeout } from 'node:timers';
 
 // -------- Event contract --------
 
@@ -79,8 +80,23 @@ function createSocketSink(socketPath: string): NDJSONSink {
   let socket: Socket | null = null;
   let connected = false;
   let connecting = false;
+  let flushTimer: ReturnType<typeof nodeSetTimeout> | null = null;
   const buffer: string[] = [];
   const bufferCap = 256;
+
+  const flush = () => {
+    flushTimer = null;
+    if (socket && connected) {
+      try {
+        for (const line of buffer) {
+          if (socket) socket.write(line);
+        }
+      } catch {
+        // non-fatal
+      }
+    }
+    buffer.length = 0;
+  };
 
   const ensureConnected = () => {
     if (socket) return;
@@ -91,10 +107,11 @@ function createSocketSink(socketPath: string): NDJSONSink {
       socket.on('connect', () => {
         connected = true;
         connecting = false;
-        for (const line of buffer) {
-          if (socket) socket.write(line);
+        if (flushTimer) {
+          clearTimeout(flushTimer);
+          flushTimer = null;
         }
-        buffer.length = 0;
+        flush();
       });
       socket.on('error', () => {
         socket = null;
@@ -117,6 +134,13 @@ function createSocketSink(socketPath: string): NDJSONSink {
       if (socket && connected) {
         try {
           socket.write(full);
+          // Push buffered lines once the write completes so we do not
+          // coalesce a successful write with stale buffered lines.
+          if (flushTimer) {
+            clearTimeout(flushTimer);
+            flushTimer = null;
+          }
+          flushTimer = nodeSetTimeout(flush, 0);
         } catch {
           // non-fatal
         }
@@ -130,9 +154,10 @@ function createSocketSink(socketPath: string): NDJSONSink {
 
 // -------- Emitter factory --------
 
-interface Emitter {
+export interface Emitter {
   emit(event: LifecycleEventDraft): void;
   subscribe(sub: LifecycleSubscriber): LifecycleUnsubscribe;
+  turnCompletedSeen: Set<string>;
 }
 
 interface SinkConfig {
@@ -169,14 +194,15 @@ export function createEmitter(): Emitter {
 
   const subscribers: LifecycleSubscriber[] = [];
   let seq = 0;
+  const turnCompletedSeen = new Set<string>();
 
   const hasListeners = () => subscribers.length > 0 || sink !== null;
 
   return {
+    turnCompletedSeen,
+
     emit(event) {
       if (!hasListeners()) return;
-
-      seq += 1;
 
       // Dedup turn_completed per emitter instance so that two in-process
       // subscribers (or a subscriber plus a second immediate emit) do not
@@ -186,14 +212,13 @@ export function createEmitter(): Emitter {
       if (event.type === 'turn_completed') {
         const tid = event.turnId;
         if (tid !== undefined && turnCompletedSeen.has(tid)) {
-          // Undo the seq bump since we are not emitting this duplicate.
-          seq -= 1;
           return;
         }
         turnCompletedSeen.add(tid);
       }
 
-      const tsMs = Date.now();
+      seq += 1;
+      const tsMs = performance.now();
       const full: LifecycleEvent = {
         seq,
         tsMs,
@@ -224,16 +249,11 @@ export function createEmitter(): Emitter {
         if (i !== -1) subscribers.splice(i, 1);
       };
     },
-    // Exposed only for the small deduc test surface; not part of the public
-    // wire API. Kept here so the singleton path stays the real dedup boundary.
-    _turnCompletedSeen: new Set<string>(),
   };
 }
 
-// The store of seen turn ids lives on the emitter instance when multiple
-// emitter instances are used in tests, but in production there is a single
-// lazy singleton `emit()` below. We re-route the singleton to use the same
-// instance so the dedup is honest across the whole process.
+// -------- Singleton for wiring (lazy, to avoid import-time side effects) --------
+
 let _emitter: Emitter | null = null;
 export const emit = (event: LifecycleEventDraft) => {
   if (!_emitter) _emitter = createEmitter();

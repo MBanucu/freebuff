@@ -69,14 +69,6 @@ export function installLifecycleWire(opts: LifecycleWireOpts = { cwd: () => unde
     }
   }, []);
 
-  const emitIfStateChanged = (next?: string) => {
-    const prev = prevCoarseState.current;
-    if (prev !== undefined && prev !== next && next !== undefined) {
-      emit({ type: 'state_changed', state: next as 'idle' | 'working' | 'blocked' });
-    }
-    prevCoarseState.current = next;
-  };
-
   const handleSessionStatus = useCallback((status?: string) => {
     const currentSessionId = chatStore.getState().chatSessionId;
     if (!firstSessionId.current && currentSessionId) {
@@ -88,43 +80,29 @@ export function installLifecycleWire(opts: LifecycleWireOpts = { cwd: () => unde
     }
     prevSessionStatus.current = status;
 
-    // session_ready: once per session, when surface becomes active.
-    if (currentSessionId) {
-      if (optsRef.current.chatSurfaceActive() && !sessionReadyEmittedFor.current) {
-        emit({ type: 'session_ready', sessionId: currentSessionId });
-        sessionReadyEmittedFor.current = currentSessionId;
-      }
-      if (!optsRef.current.chatSurfaceActive() && sessionReadyEmittedFor.current === currentSessionId) {
-        // surface going inactive resets the ready flag so it can fire again
-        // next time the surface becomes active for the same session.
-        sessionReadyEmittedFor.current = undefined;
-      }
-    }
+    // session_ready is handled by handleSessionReadyActive; sessionStarted => ready
+    // is driven by channel-active changes only.
 
     // state_changed: coarse idle/working/blocked.
     const next = currentCoarseState(status, currentSessionId);
-    emitIfStateChanged(next);
-  }, [optsRef]);
+    const prev = prevCoarseState.current;
+    if (prev !== undefined && prev !== next && next !== undefined) {
+      emit({ type: 'state_changed', state: next as 'idle' | 'working' | 'blocked' });
+    }
+    prevCoarseState.current = next;
+  }, []);
 
-  const handleChatSessionId = useCallback((sessionId: string | undefined) => {
+  useEffect(() => {
     const currentSessionId = chatStore.getState().chatSessionId;
     const status = sessionStore.getState()?.status;
+
     if (!firstSessionId.current && currentSessionId) {
       firstSessionId.current = currentSessionId;
       emit({ type: 'session_started', sessionId: currentSessionId, cwd: optsRef.current.cwd() ?? undefined });
     }
     handleSessionStatus(status);
-  }, [handleSessionStatus]);
-
-  // session_ready: once per session, when the chat surface first becomes
-  // active after session_started. This runs on the render pulse because
-  // chatSurfaceActive is a render-derived boolean; it is not a pre-renderer
-  // signal handler and does not touch use-message-queue internals.
-  useEffect(() => {
     handleSessionReadyActive(optsRef.current.chatSurfaceActive());
-  }, [optsRef.current.chatSurfaceActive()]);
 
-  useEffect(() => {
     const unsubSession = sessionStore.subscribe((state) => {
       handleSessionStatus(state?.status);
     });
@@ -142,13 +120,16 @@ export function installLifecycleWire(opts: LifecycleWireOpts = { cwd: () => unde
       const sid = c?.chatSessionId;
       const status = s?.status;
       const next = currentCoarseState(status, sid);
-      if (next !== undefined) emitIfStateChanged(next);
+      if (next !== undefined) {
+        const prev = prevCoarseState.current;
+        if (prev !== undefined && prev !== next) {
+          emit({ type: 'state_changed', state: next as 'idle' | 'working' | 'blocked' });
+        }
+        prevCoarseState.current = next;
+      }
     }
 
-    return () => {
-      unsubSession();
-      unsubChat();
-    };
+    return unsubChat;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionStore, chatStore]);
+  }, [sessionStore, chatStore, optsRef.current.chatSurfaceActive()]);
 }
