@@ -7,7 +7,7 @@ const packageDir = process.cwd()
 const packageJson = JSON.parse(
   fs.readFileSync(path.join(packageDir, 'package.json'), 'utf8'),
 )
-const supportedPackages = new Set(['freebuff', '@mbanucu/freebuff'])
+const supportedPackages = new Set(['freebuff', '@mbanucu/freebuff', '@mbanucu/freebuff-lifecycle'])
 
 if (!supportedPackages.has(packageJson.name)) {
   throw new Error(
