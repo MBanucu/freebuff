@@ -202,6 +202,14 @@ export const App = ({
     // 4xx client errors (401, 403, etc.) keep 'ok' - network is fine, just auth failed
   }
 
+  // One-line generic lifecycle wiring: no vendor or herdr names, no
+  // pre-renderer signal handlers, no use-message-queue internals.
+  const chatSurfaceActive = !showProjectPicker && !loginModalVisible && !showChatHistory;
+  useLifecycleWire({
+    cwd: () => getProjectRoot(),
+    chatSurfaceActive: () => chatSurfaceActive,
+  });
+
   // Render project picker FIRST when at home directory or outside a project.
   // This deliberately precedes the login/auth and free-session gates so the
   // user always gets to pick a working directory before anything else — auth
