@@ -25,6 +25,7 @@ export function useLifecycleWire(opts: LifecycleWireOpts): void {
   optsRef.current = opts
 
   const startedSessionId = useRef<string | undefined>(undefined)
+  const endedSessionId = useRef<string | undefined>(undefined)
   const prevSessionStatus = useRef<string | undefined>(undefined)
   const readyEmittedFor = useRef<string | undefined>(undefined)
   const prevCoarseState = useRef<LifecycleState | undefined>(undefined)
@@ -59,8 +60,10 @@ export function useLifecycleWire(opts: LifecycleWireOpts): void {
       prevSessionStatus.current === 'active' &&
       status !== undefined &&
       status !== 'active' &&
-      startedSessionId.current
+      startedSessionId.current &&
+      endedSessionId.current !== startedSessionId.current
     ) {
+      endedSessionId.current = startedSessionId.current
       emit({
         type: 'session_ended',
         sessionId: startedSessionId.current,
@@ -94,6 +97,21 @@ export function useLifecycleWire(opts: LifecycleWireOpts): void {
     return () => {
       unsubChat()
       unsubSession()
+      // A clean quit unmounts the app without a session-status transition,
+      // so emit the final session_ended here if it has not fired yet. The
+      // emitter flushes it best-effort before closing the socket; if the
+      // process dies before unmount, consumers release on disconnect.
+      if (
+        startedSessionId.current &&
+        endedSessionId.current !== startedSessionId.current
+      ) {
+        endedSessionId.current = startedSessionId.current
+        emit({
+          type: 'session_ended',
+          sessionId: startedSessionId.current,
+          reason: 'unmount',
+        })
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
