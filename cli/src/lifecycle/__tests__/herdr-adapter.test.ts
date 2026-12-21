@@ -1,10 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import { ensureCliTestEnv } from '../../__tests__/test-utils'
-
-ensureCliTestEnv()
-
-const { startHerdrAdapter } = await import('../herdr-adapter')
+import { startHerdrAdapter } from '../herdr-adapter'
 
 const baseEnv = {
   HERDR_ENV: '1',
