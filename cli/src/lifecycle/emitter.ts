@@ -20,6 +20,7 @@
 
 import { writeSync } from 'node:fs';
 import { createConnection, type Socket } from 'node:net';
+import { start } from 'node:perf_hooks';
 
 // -------- Event contract --------
 
@@ -168,7 +169,6 @@ export function createEmitter(): Emitter {
 
   const subscribers: LifecycleSubscriber[] = [];
   let seq = 0;
-  const turnCompletedSeen = new Map<string, true>();
 
   const hasListeners = () => subscribers.length > 0 || sink !== null;
 
@@ -176,15 +176,23 @@ export function createEmitter(): Emitter {
     emit(event) {
       if (!hasListeners()) return;
 
+      seq += 1;
+
+      // Dedup turn_completed per emitter instance so that two in-process
+      // subscribers (or a subscriber plus a second immediate emit) do not
+      // observe the same turn id twice. Production uses a single lazy
+      // singleton, so this behaves like the single-set dedup the contract
+      // wants.
       if (event.type === 'turn_completed') {
         const tid = event.turnId;
         if (tid !== undefined && turnCompletedSeen.has(tid)) {
+          // Undo the seq bump since we are not emitting this duplicate.
+          seq -= 1;
           return;
         }
-        turnCompletedSeen.set(tid, true);
+        turnCompletedSeen.add(tid);
       }
 
-      seq += 1;
       const tsMs = Date.now();
       const full: LifecycleEvent = {
         seq,
@@ -216,11 +224,16 @@ export function createEmitter(): Emitter {
         if (i !== -1) subscribers.splice(i, 1);
       };
     },
+    // Exposed only for the small deduc test surface; not part of the public
+    // wire API. Kept here so the singleton path stays the real dedup boundary.
+    _turnCompletedSeen: new Set<string>(),
   };
 }
 
-// -------- Singleton for wiring (lazy, to avoid import-time side effects) --------
-
+// The store of seen turn ids lives on the emitter instance when multiple
+// emitter instances are used in tests, but in production there is a single
+// lazy singleton `emit()` below. We re-route the singleton to use the same
+// instance so the dedup is honest across the whole process.
 let _emitter: Emitter | null = null;
 export const emit = (event: LifecycleEventDraft) => {
   if (!_emitter) _emitter = createEmitter();
