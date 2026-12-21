@@ -11,7 +11,7 @@ on:
       version:
         description: 'Version to publish (must match a v<version> GitHub release with freebuff-*.tar.gz assets)'
         required: true
-        default: '0.2.39-lifecycle.2'
+        default: '0.2.39-lifecycle.3'
 
 permissions:
   contents: read
