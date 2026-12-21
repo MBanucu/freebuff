@@ -10,6 +10,61 @@ export interface LifecycleWireOpts {
   chatSurfaceActive: () => boolean
 }
 
+export interface LifecycleStateInput {
+  /** Chat session id; without one there is nothing to report yet. */
+  sessionId: string | undefined
+  /**
+   * Free-session status. 'active' means the whole free session is active,
+   * not that a turn is running, so it must never derive 'working' on its
+   * own; it only contributes blocked and session lifecycle signals.
+   */
+  sessionStatus: string | undefined
+  /** Ask-user dialog open: the agent cannot proceed without the user. */
+  askUser: boolean
+  /** A turn chain is in flight. */
+  chainInProgress: boolean
+  /** Agents currently streaming. */
+  streamingCount: number
+  /** Subagents currently active. */
+  activeSubagentCount: number
+  /** A stream retry wait keeps the turn alive between streams. */
+  retrying: boolean
+  /** A capacity deferral wait keeps the turn alive between streams. */
+  capacityWait: boolean
+  /** Bash commands still running on the agent's behalf. */
+  runningBashCount: number
+}
+
+/**
+ * Coarse lifecycle state from observable store state. Priority:
+ * blocked > working > idle. Working derives only from turn activity, so
+ * an active session awaiting input reads idle, and a finished turn
+ * returns to idle as soon as its activity signals clear.
+ */
+export function deriveLifecycleState(
+  input: LifecycleStateInput,
+): LifecycleState | undefined {
+  if (!input.sessionId) return undefined
+  if (
+    input.askUser ||
+    input.sessionStatus === 'takeover_prompt' ||
+    input.sessionStatus?.includes('blocked')
+  ) {
+    return 'blocked'
+  }
+  if (
+    input.chainInProgress ||
+    input.streamingCount > 0 ||
+    input.activeSubagentCount > 0 ||
+    input.retrying ||
+    input.capacityWait ||
+    input.runningBashCount > 0
+  ) {
+    return 'working'
+  }
+  return 'idle'
+}
+
 /**
  * Minimal, consumer-neutral lifecycle wiring derived only from observable
  * store state (chat store + free-session store). It does not touch the
@@ -30,20 +85,9 @@ export function useLifecycleWire(opts: LifecycleWireOpts): void {
   const readyEmittedFor = useRef<string | undefined>(undefined)
   const prevCoarseState = useRef<LifecycleState | undefined>(undefined)
 
-  const coarseState = (
-    status: string | undefined,
-    sessionId: string | undefined,
-  ): LifecycleState | undefined => {
-    if (!sessionId) return undefined
-    if (status === 'takeover_prompt' || status?.includes('blocked')) {
-      return 'blocked'
-    }
-    if (status === 'active') return 'working'
-    return 'idle'
-  }
-
   const observe = () => {
-    const sessionId = useChatStore.getState().chatSessionId
+    const chat = useChatStore.getState()
+    const sessionId = chat.chatSessionId
     const status = useFreebuffSessionStore.getState().session?.status
 
     if (sessionId && startedSessionId.current !== sessionId) {
@@ -81,7 +125,19 @@ export function useLifecycleWire(opts: LifecycleWireOpts): void {
       emit({ type: 'session_ready', sessionId })
     }
 
-    const next = coarseState(status, sessionId)
+    const next = deriveLifecycleState({
+      sessionId,
+      sessionStatus: status,
+      askUser: chat.askUserState !== null,
+      chainInProgress: chat.isChainInProgress,
+      streamingCount: chat.streamingAgents.size,
+      activeSubagentCount: chat.activeSubagents.size,
+      retrying: chat.isRetrying,
+      capacityWait: chat.isCapacityWait,
+      runningBashCount: chat.pendingBashMessages.filter(
+        (message) => message.isRunning,
+      ).length,
+    })
     if (next !== undefined && prevCoarseState.current !== next) {
       prevCoarseState.current = next
       emit({ type: 'state_changed', state: next })
