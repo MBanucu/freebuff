@@ -63,7 +63,7 @@ writeShellScriptBin "freebuff" ''
   ${lib.optionalString (source.loader != null) ''
     export FREEBUFF_LOADER_PATH="${glibc}/lib/${source.loader}"
     export FREEBUFF_LIBRARY_PATH="${glibc}/lib"
-    exec "${glibc}/lib/${source.loader}" --library-path "${glibc}/lib" \
+    exec -a freebuff "${glibc}/lib/${source.loader}" --library-path "${glibc}/lib" \
       "${binary}/libexec/freebuff/freebuff" "$@"
   ''}
   ${lib.optionalString (source.loader == null) ''
