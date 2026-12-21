@@ -33,13 +33,22 @@ export interface LifecycleStateInput {
   capacityWait: boolean
   /** Bash commands still running on the agent's behalf. */
   runningBashCount: number
+  /**
+   * session_ready already emitted for this session. Before that,
+   * startup derives no idle: the first state report is the idle
+   * after session_ready. Blocked/working still derive, since a
+   * genuine blocked surface or turn activity must not be silenced.
+   */
+  sessionReady: boolean
 }
 
 /**
  * Coarse lifecycle state from observable store state. Priority:
  * blocked > working > idle. Working derives only from turn activity, so
  * an active session awaiting input reads idle, and a finished turn
- * returns to idle as soon as its activity signals clear.
+ * returns to idle as soon as its activity signals clear. Before
+ * session_ready, idle is suppressed (undefined): startup reports
+ * nothing until session_ready, then idle.
  */
 export function deriveLifecycleState(
   input: LifecycleStateInput,
@@ -62,6 +71,7 @@ export function deriveLifecycleState(
   ) {
     return 'working'
   }
+  if (!input.sessionReady) return undefined
   return 'idle'
 }
 
@@ -93,6 +103,7 @@ export function useLifecycleWire(opts: LifecycleWireOpts): void {
     if (sessionId && startedSessionId.current !== sessionId) {
       startedSessionId.current = sessionId
       readyEmittedFor.current = undefined
+      prevCoarseState.current = undefined
       emit({
         type: 'session_started',
         sessionId,
@@ -137,6 +148,7 @@ export function useLifecycleWire(opts: LifecycleWireOpts): void {
       runningBashCount: chat.pendingBashMessages.filter(
         (message) => message.isRunning,
       ).length,
+      sessionReady: readyEmittedFor.current === sessionId,
     })
     if (next !== undefined && prevCoarseState.current !== next) {
       prevCoarseState.current = next

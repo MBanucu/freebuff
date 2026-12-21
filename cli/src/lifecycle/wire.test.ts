@@ -12,6 +12,7 @@ const base: LifecycleStateInput = {
   retrying: false,
   capacityWait: false,
   runningBashCount: 0,
+  sessionReady: true,
 }
 
 describe('deriveLifecycleState', () => {
@@ -56,6 +57,31 @@ describe('deriveLifecycleState', () => {
     expect(
       deriveLifecycleState({ ...base, sessionStatus: 'blocked_capacity' }),
     ).toBe('blocked')
+  })
+
+  test('before session_ready, startup idle is suppressed', () => {
+    // Nothing until session_ready, then idle: no idle (and no
+    // working) report precedes readiness at startup.
+    expect(
+      deriveLifecycleState({ ...base, sessionReady: false }),
+    ).toBeUndefined()
+    expect(deriveLifecycleState({ ...base, sessionReady: true })).toBe('idle')
+  })
+
+  test('before session_ready, blocked and working still derive', () => {
+    expect(
+      deriveLifecycleState({ ...base, sessionReady: false, askUser: true }),
+    ).toBe('blocked')
+    expect(
+      deriveLifecycleState({
+        ...base,
+        sessionReady: false,
+        sessionStatus: 'takeover_prompt',
+      }),
+    ).toBe('blocked')
+    expect(
+      deriveLifecycleState({ ...base, sessionReady: false, streamingCount: 1 }),
+    ).toBe('working')
   })
 
   test('no session id reports nothing', () => {
