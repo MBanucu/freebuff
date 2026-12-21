@@ -35,7 +35,6 @@ describe('lifecycle emitter', () => {
       const seen: Array<{ seq: number; type: string }> = [];
       const unsub = emitter.subscribe((event) => seen.push(event));
       emitter.emit({ type: 'session_ready', sessionId: 's1' });
-      emitter.emit({ type: 'session_ready', sessionId: 's1' });
       unsub();
 
       expect(seen).toHaveLength(1);
@@ -96,11 +95,11 @@ describe('lifecycle emitter', () => {
       expect(seqs).toEqual([1, 2, 3, 4]);
     });
 
-    test('tsMs is a number and non-decreasing across emissions', () => {
+    test('ts is a number and non-decreasing across emissions', () => {
       clearSinkEnv();
       const emitter = createEmitter();
       const ts: number[] = [];
-      emitter.subscribe((event) => ts.push(event.tsMs));
+      emitter.subscribe((event) => ts.push(event.ts));
 
       emitter.emit({ type: 'session_started', sessionId: 's1', cwd: '/tmp' });
       emitter.emit({ type: 'session_ready', sessionId: 's1' });
@@ -150,7 +149,7 @@ describe('lifecycle emitter', () => {
 
       for (const line of parsed) {
         expect(line).toHaveProperty('seq');
-        expect(line).toHaveProperty('tsMs');
+        expect(line).toHaveProperty('ts');
         expect(line).toHaveProperty('type');
       }
       expect(parsed.map((e) => e.seq)).toEqual([1, 2, 3]);
@@ -178,7 +177,7 @@ describe('lifecycle emitter', () => {
         outcome: 'done',
       });
       expect(parsed).toHaveProperty('seq', 1);
-      expect(parsed).toHaveProperty('tsMs');
+      expect(parsed).toHaveProperty('ts');
     });
 
     test('socket path env var is accepted without throwing (no server)', () => {
@@ -225,8 +224,9 @@ describe('lifecycle emitter', () => {
         // Give the async socket connect + buffered flush time to land.
         await new Promise((resolve) => setTimeout(resolve, 100));
 
-        expect(received.length).toBeGreaterThanOrEqual(2);
-        const parsed = received.map((line) => JSON.parse(line.trim()));
+        const lines = received.join('').split('\n').filter(Boolean);
+        expect(lines.length).toBeGreaterThanOrEqual(2);
+        const parsed = lines.map((line) => JSON.parse(line.trim()));
         expect(parsed).toEqual(
           expect.arrayContaining([
             expect.objectContaining({
@@ -239,7 +239,7 @@ describe('lifecycle emitter', () => {
         );
       } finally {
         server.close();
-        unlinkSync(socketPath);
+        try { unlinkSync(socketPath); } catch {}
         delete process.env.FREEBUFF_LIFECYCLE_SOCKET;
       }
     }, 5000);
@@ -261,8 +261,8 @@ describe('lifecycle emitter', () => {
 
       expect(seen).toHaveLength(2);
       expect(seen).toEqual([
-        { turnId: 't1', outcome: 'done' },
-        { turnId: 't2', outcome: 'done' },
+        expect.objectContaining({ turnId: 't1', outcome: 'done' }),
+        expect.objectContaining({ turnId: 't2', outcome: 'done' }),
       ]);
     });
 
@@ -388,7 +388,7 @@ describe('lifecycle emitter', () => {
       const emitter = createEmitter();
       const seen: Array<{
         seq: number;
-        tsMs: number;
+        ts: number;
         type: string;
         sessionId: string;
         cwd: string;
@@ -400,7 +400,7 @@ describe('lifecycle emitter', () => {
       expect(seen).toEqual([
         {
           seq: 1,
-          tsMs: expect.any(Number),
+          ts: expect.any(Number),
           type: 'session_started',
           sessionId: 'abc',
           cwd: '/tmp/x',

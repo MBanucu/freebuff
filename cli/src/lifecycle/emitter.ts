@@ -6,7 +6,7 @@
 // herdr adapter branch can compose later without renaming anything here.
 //
 // Contract (shapes kept identical to the sibling contract branch):
-//   Every event: seq (monotonic, starts at 1), tsMs (milliseconds), type.
+//   Every event: seq (monotonic, starts at 1), ts (milliseconds), type.
 //   Types: session_started, session_ready, session_ended,
 //          prompt_accepted, turn_started, turn_blocked, turn_resumed,
 //          turn_completed, state_changed.
@@ -20,7 +20,6 @@
 
 import { writeSync } from 'node:fs';
 import { createConnection, type Socket } from 'node:net';
-import { performance } from 'node:perf_hooks';
 import { setTimeout as nodeSetTimeout, clearTimeout } from 'node:timers';
 
 // -------- Event contract --------
@@ -42,7 +41,7 @@ export type LifecycleState = 'idle' | 'working' | 'blocked';
 
 export interface LifecycleEvent {
   seq: number;
-  tsMs: number;
+  ts: number;
   type: LifecycleEventType;
   sessionId?: string;
   cwd?: string;
@@ -53,7 +52,7 @@ export interface LifecycleEvent {
   state?: LifecycleState;
 }
 
-export type LifecycleEventDraft = Omit<LifecycleEvent, 'seq' | 'tsMs'>;
+export type LifecycleEventDraft = Omit<LifecycleEvent, 'seq' | 'ts'>;
 export type LifecycleSubscriber = (event: LifecycleEvent) => void;
 export type LifecycleUnsubscribe = () => void;
 
@@ -67,8 +66,8 @@ function createFDSink(fd: number): NDJSONSink {
   return {
     writeLine(line: string) {
       try {
-        const buf = Buffer.from(line, 'utf-8');
-        writeSync(fd, buf, 0, buf.length, -1);
+        const buf = Buffer.from(line.endsWith('\n') ? line : line + '\n', 'utf-8');
+        writeSync(fd, buf, 0, buf.length, null);
       } catch {
         // non-fatal: a broken sink behaves as no sink
       }
@@ -88,14 +87,12 @@ function createSocketSink(socketPath: string): NDJSONSink {
     flushTimer = null;
     if (socket && connected) {
       try {
-        for (const line of buffer) {
-          if (socket) socket.write(line);
-        }
+        for (const line of buffer) socket.write(line);
+        buffer.length = 0;
       } catch {
-        // non-fatal
+        // non-fatal; keep buffer for a later flush
       }
     }
-    buffer.length = 0;
   };
 
   const ensureConnected = () => {
@@ -218,10 +215,10 @@ export function createEmitter(): Emitter {
       }
 
       seq += 1;
-      const tsMs = performance.now();
+      const ts = Date.now();
       const full: LifecycleEvent = {
         seq,
-        tsMs,
+        ts,
         ...event,
       };
 
