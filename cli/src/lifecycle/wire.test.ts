@@ -1,0 +1,70 @@
+import { describe, expect, test } from 'bun:test'
+
+import { deriveLifecycleState, type LifecycleStateInput } from './wire'
+
+const base: LifecycleStateInput = {
+  sessionId: 'session-1',
+  sessionStatus: 'active',
+  askUser: false,
+  chainInProgress: false,
+  streamingCount: 0,
+  activeSubagentCount: 0,
+  retrying: false,
+  capacityWait: false,
+  runningBashCount: 0,
+}
+
+describe('deriveLifecycleState', () => {
+  test('active session with no turn activity is idle', () => {
+    // Regression: 'active' is the whole free session, not a running turn,
+    // so it must not pin the state to working after a prompt completes.
+    expect(deriveLifecycleState(base)).toBe('idle')
+  })
+
+  test('streaming is working, and streaming ending returns to idle', () => {
+    expect(deriveLifecycleState({ ...base, streamingCount: 1 })).toBe('working')
+    expect(deriveLifecycleState({ ...base, streamingCount: 0 })).toBe('idle')
+  })
+
+  test('every turn-activity signal derives working', () => {
+    expect(deriveLifecycleState({ ...base, chainInProgress: true })).toBe(
+      'working',
+    )
+    expect(deriveLifecycleState({ ...base, activeSubagentCount: 2 })).toBe(
+      'working',
+    )
+    expect(deriveLifecycleState({ ...base, retrying: true })).toBe('working')
+    expect(deriveLifecycleState({ ...base, capacityWait: true })).toBe(
+      'working',
+    )
+    expect(deriveLifecycleState({ ...base, runningBashCount: 1 })).toBe(
+      'working',
+    )
+  })
+
+  test('blocked wins over working', () => {
+    expect(
+      deriveLifecycleState({ ...base, askUser: true, streamingCount: 1 }),
+    ).toBe('blocked')
+    expect(
+      deriveLifecycleState({
+        ...base,
+        sessionStatus: 'takeover_prompt',
+        chainInProgress: true,
+      }),
+    ).toBe('blocked')
+    expect(
+      deriveLifecycleState({ ...base, sessionStatus: 'blocked_capacity' }),
+    ).toBe('blocked')
+  })
+
+  test('no session id reports nothing', () => {
+    expect(
+      deriveLifecycleState({
+        ...base,
+        sessionId: undefined,
+        streamingCount: 1,
+      }),
+    ).toBeUndefined()
+  })
+})
