@@ -1,0 +1,129 @@
+name: Build and release lifecycle variant
+
+# Builds the five release archives for @mbanucu/freebuff-lifecycle on a GitHub
+# Actions runner and attaches them to the v<version> GitHub release. Dispatch
+# publish-npm-lifecycle.yml afterwards to publish the staged npm package from
+# those assets (trusted publishing requires that workflow's filename).
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to build and release (e.g. 0.2.39-lifecycle.8)'
+        required: true
+        default: '0.2.39-lifecycle.8'
+      notes:
+        description: 'Release notes text'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      NEXT_PUBLIC_CB_ENVIRONMENT: prod
+      NEXT_PUBLIC_CODEBUFF_APP_URL: https://www.codebuff.com
+      NEXT_PUBLIC_SUPPORT_EMAIL: support@freebuff.com
+      NEXT_PUBLIC_POSTHOG_API_KEY: ci-not-a-key
+      NEXT_PUBLIC_POSTHOG_HOST_URL: https://us.i.posthog.com
+      NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: ci-not-a-key
+      NEXT_PUBLIC_STRIPE_CUSTOMER_PORTAL: https://billing.stripe.com/p/login/test
+      NEXT_PUBLIC_WEB_PORT: '3000'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build release archives
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          REL="$RUNNER_TEMP/freebuff-release"
+          mkdir -p "$REL"
+          echo "REL=$REL" >> "$GITHUB_ENV"
+
+          build_desktop() {
+            local name="$1" target="$2" platform="$3" arch="$4" output="$5"
+            rm -f cli/bin/freebuff cli/bin/freebuff.exe
+            OVERRIDE_TARGET="$target" OVERRIDE_PLATFORM="$platform" OVERRIDE_ARCH="$arch" \
+              bun cli/scripts/build-binary.ts freebuff "$VERSION" > "$REL/build-$name.log" 2>&1
+            local bundle="$REL/bundle-$name"
+            rm -rf "$bundle"
+            mkdir -p "$bundle"
+            cp "cli/bin/$output" cli/bin/tree-sitter.wasm "$bundle/"
+            tar czf "$REL/freebuff-$name.tar.gz" -C "$bundle" .
+            echo "Built $name"
+          }
+
+          build_desktop linux-x64 bun-linux-x64 linux x64 freebuff
+          build_desktop linux-arm64 bun-linux-arm64 linux arm64 freebuff
+          build_desktop darwin-arm64 bun-darwin-arm64 darwin arm64 freebuff
+          build_desktop win32-x64 bun-windows-x64 win32 x64 freebuff.exe
+          build_desktop android-arm64 bun-linux-arm64-musl linux arm64 freebuff
+
+          rm -f "$REL/freebuff-android-arm64.tar.gz"
+          bash cli/scripts/package-android-arm64.sh cli/bin/freebuff cli/bin/tree-sitter.wasm \
+            "$REL/freebuff-android-arm64.tar.gz" > "$REL/package-android.log" 2>&1
+          echo "Packaged android-arm64"
+
+          cd "$REL"
+          sha256sum freebuff-android-arm64.tar.gz freebuff-darwin-arm64.tar.gz \
+            freebuff-linux-arm64.tar.gz freebuff-linux-x64.tar.gz freebuff-win32-x64.tar.gz \
+            > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          ls -lh freebuff-*.tar.gz SHA256SUMS.txt
+
+      - name: Smoke test linux-x64 archive
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$REL/smoke-linux-x64"
+          tar xzf "$REL/freebuff-linux-x64.tar.gz" -C "$REL/smoke-linux-x64"
+          "$REL/smoke-linux-x64/freebuff" --version
+          bun cli/scripts/smoke-binary.ts "$REL/smoke-linux-x64/freebuff"
+
+      - name: Check android-arm64 archive contents
+        run: |
+          set -euo pipefail
+          listing=$(tar tzf "$REL/freebuff-android-arm64.tar.gz")
+          for member in freebuff tree-sitter.wasm ld-musl-aarch64.so.1 libstdc++.so.6 \
+            libgcc_s.so.1 libucontext.so.1 rg; do
+            { echo "$listing" | grep -qx "$member" || echo "$listing" | grep -qx "./$member"; } || { echo "missing $member"; exit 1; }
+          done
+          echo "archive contents OK"
+
+      - name: Create or update GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          set -euo pipefail
+          tag="v${VERSION}"
+          if [ -n "$NOTES" ]; then
+            body="$NOTES"
+          else
+            body="Lifecycle variant ${VERSION}."
+          fi
+          assets=("$REL"/freebuff-*.tar.gz "$REL"/SHA256SUMS.txt)
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "${assets[@]}" --clobber
+            gh release edit "$tag" --notes "$body"
+          else
+            gh release create "$tag" "${assets[@]}" \
+              --prerelease --target "$GITHUB_SHA" --title "$tag" --notes "$body"
+          fi
+          echo "Release $tag updated."
