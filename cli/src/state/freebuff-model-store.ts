@@ -26,6 +26,7 @@ import {
 } from '../utils/settings'
 
 import type { FreebuffSessionResponse } from '../types/freebuff-session'
+import type { FreebuffModelDirectory } from '../utils/freebuff-model-directory'
 import type { ReasoningEffort } from '@codebuff/common/constants/reasoning-effort'
 
 /**
@@ -59,6 +60,8 @@ interface FreebuffModelStore {
   setSelectedModel: (model: string) => void
   /** Until the user picks, the selection follows freebuffDefaultModelForSession. */
   hasExplicitPick: boolean
+  /** Raw `--model` value for this launch, or null. Never persisted. */
+  launchModelOverride: string | null
   /** Per-model effort overrides. A model absent from this map runs its catalog
    *  default; see saveFreebuffReasoningEffort for why absence is the "default"
    *  state rather than a stored null. */
@@ -80,6 +83,7 @@ export const useFreebuffModelStore = create<FreebuffModelStore>((set) => ({
   hasExplicitPick:
     savedFreebuffModelPick !== undefined ||
     loadFreebuffModelKeyPreference() !== undefined,
+  launchModelOverride: null,
   reasoningEffortByModel: {
     ...loadFreebuffReasoningEfforts(),
     ...loadFreebuffCatalogReasoningEfforts(),
@@ -216,6 +220,77 @@ export function getEffectiveFreebuffReasoningEffort(
  *  `freebuff_reasoning_effort`; null means "send nothing". */
 export function getSelectedFreebuffReasoningEffort(): ReasoningEffort | null {
   return getFreebuffReasoningEffortForModel(getSelectedFreebuffModel())
+}
+
+/** Raised when a launch-time `--model` value matches no pickable model. */
+export class FreebuffModelLaunchOverrideError extends Error {
+  readonly value: string
+  constructor(value: string) {
+    super(
+      `Unknown model "${value}". Use a model key, a compiled model id, or a display name from /model.`,
+    )
+    this.name = 'FreebuffModelLaunchOverrideError'
+    this.value = value
+  }
+}
+
+/**
+ * Resolve a launch-time `--model` value to a value the directory understands:
+ * a catalog row key, a compiled model id, or a display name (exact first,
+ * then case-insensitive against the rows this viewer may list).
+ */
+export function resolveFreebuffModelIdentifier(
+  value: string,
+  directory: FreebuffModelDirectory = getFreebuffModelDirectory(),
+): string | null {
+  const trimmed = value.trim()
+  if (!trimmed) return null
+  const row = directory.row(trimmed)
+  if (row) return row.key
+  if (!directory.catalog && directory.isKnown(trimmed)) {
+    return directory.resolveSelection(trimmed)
+  }
+  const models = directory.pickerModels(undefined, true)
+  const exact = models.find((model) => model.displayName === trimmed)
+  if (exact) return exact.id
+  const lower = trimmed.toLowerCase()
+  const caseInsensitive = models.find(
+    (model) => model.displayName.toLowerCase() === lower,
+  )
+  return caseInsensitive?.id ?? null
+}
+
+/**
+ * Apply `--model` for this launch only: select the resolved row key (or
+ * compiled id in fallback mode), mark an explicit pick so the server default
+ * does not replace it, and never touch settings.json.
+ */
+export function applyFreebuffLaunchModelOverride(value: string): void {
+  const directory = getFreebuffModelDirectory()
+  const resolved = resolveFreebuffModelIdentifier(value, directory)
+  if (resolved === null) throw new FreebuffModelLaunchOverrideError(value)
+  useFreebuffModelStore.setState({
+    launchModelOverride: value,
+    selectedModel: directory.resolveSelection(resolved),
+    hasExplicitPick: true,
+  })
+}
+
+/**
+ * Re-resolve the remembered launch override against the current directory
+ * after the server catalog arrives or leaves. Throws when the value matches
+ * no pickable model in the new directory.
+ */
+export function reapplyFreebuffLaunchModelOverride(): void {
+  const override = useFreebuffModelStore.getState().launchModelOverride
+  if (override === null) return
+  const directory = getFreebuffModelDirectory()
+  const resolved = resolveFreebuffModelIdentifier(override, directory)
+  if (resolved === null) throw new FreebuffModelLaunchOverrideError(override)
+  useFreebuffModelStore.setState({
+    selectedModel: directory.resolveSelection(resolved),
+    hasExplicitPick: true,
+  })
 }
 
 /**

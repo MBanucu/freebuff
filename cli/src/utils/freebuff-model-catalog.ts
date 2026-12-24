@@ -45,7 +45,10 @@ import {
   useFreebuffCatalogStore,
 } from '../state/freebuff-catalog-store'
 import { useFreebuffChatStore } from '../state/freebuff-chat-store'
-import { useFreebuffModelStore } from '../state/freebuff-model-store'
+import {
+  reapplyFreebuffLaunchModelOverride,
+  useFreebuffModelStore,
+} from '../state/freebuff-model-store'
 import {
   freebuffDeviceHeaders,
   noteFreebuffDeviceKeyError,
@@ -203,10 +206,22 @@ export function applyFreebuffCatalog(next: FreebuffModelCatalog | null): void {
   if (previous === next) return
   setFreebuffCatalog(next)
   const directory = getFreebuffModelDirectory()
-  const modelStore = useFreebuffModelStore.getState()
   const chatStore = useFreebuffChatStore.getState()
 
   if (next) {
+    // A launch-time --model override wins over the saved key and the catalog
+    // recommendation for this run; re-resolve it against the new directory.
+    if (useFreebuffModelStore.getState().launchModelOverride !== null) {
+      try {
+        reapplyFreebuffLaunchModelOverride()
+      } catch (error) {
+        logger.error(
+          { error: error instanceof Error ? error.message : String(error) },
+          '[freebuff-catalog] launch model override does not match this catalog',
+        )
+      }
+    }
+    const modelStore = useFreebuffModelStore.getState()
     const selected = modelStore.selectedModel
     if (directory.row(selected)?.key !== selected) {
       const savedKey = loadFreebuffModelKeyPreference()
@@ -232,11 +247,26 @@ export function applyFreebuffCatalog(next: FreebuffModelCatalog | null): void {
   }
 
   if (previous) {
-    modelStore.setSelectedModel(
-      resolveAvailableFreebuffModel(
-        loadFreebuffModelPreference() ?? DEFAULT_FREEBUFF_MODEL_ID,
-      ),
-    )
+    const modelStore = useFreebuffModelStore.getState()
+    let reapplied = false
+    if (modelStore.launchModelOverride !== null) {
+      try {
+        reapplyFreebuffLaunchModelOverride()
+        reapplied = true
+      } catch (error) {
+        logger.error(
+          { error: error instanceof Error ? error.message : String(error) },
+          '[freebuff-catalog] launch model override does not match the compiled catalog',
+        )
+      }
+    }
+    if (!reapplied) {
+      modelStore.setSelectedModel(
+        resolveAvailableFreebuffModel(
+          loadFreebuffModelPreference() ?? DEFAULT_FREEBUFF_MODEL_ID,
+        ),
+      )
+    }
     // An unsent pick of a catalog row has no compiled meaning.
     if (chatStore.nextModel !== null)
       useFreebuffChatStore.setState({ nextModel: null })
