@@ -1,7 +1,9 @@
 import {
   DEFAULT_FREEBUFF_MODEL_ID,
+  getFreebuffModelDefaultEffort,
   resolveAvailableFreebuffModel,
 } from '@codebuff/common/constants/freebuff-models'
+import { compiledFreebuffModelIdOfRow } from '@codebuff/common/util/freebuff-catalog-compiled-model'
 import {
   getFreebucksInfo,
   getFreebuffServerAccessTier,
@@ -289,4 +291,24 @@ export function reapplyFreebuffLaunchModelOverride(): void {
     selectedModel: directory.resolveSelection(resolved),
     hasExplicitPick: true,
   })
+}
+
+/**
+ * What to send as `freebuff_reasoning_effort` for the selected model: the user's
+ * saved override, or — when the held catalog row omits all reasoning metadata
+ * while the compiled row it replaces declares a default — that compiled
+ * default (Solar Pro 4's medium today). Other models send nothing without an
+ * override so the server keeps an agent's own declared reasoning.
+ */
+export function getSelectedFreebuffRequestedReasoningEffort(): ReasoningEffort | null {
+  const model = getSelectedFreebuffModel()
+  const override = getFreebuffReasoningEffortForModel(model)
+  if (override) return override
+  const row = getFreebuffModelDirectory().row(model)
+  if (!row) return null
+  if (row.efforts?.length || row.defaultEffort || row.reasoningEffort) {
+    return null
+  }
+  const compiledId = compiledFreebuffModelIdOfRow(row)
+  return compiledId ? getFreebuffModelDefaultEffort(compiledId) : null
 }
