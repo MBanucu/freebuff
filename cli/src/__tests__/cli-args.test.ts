@@ -3,13 +3,30 @@ import { describe, expect, spyOn, test } from 'bun:test'
 import { parseArgs } from '../cli-args'
 
 describe('CLI Argument Parsing', () => {
-  test('parses login command with custom cwd', () => {
-    const opts = {
+  test('accepts login as a command, not an unexpected argument', () => {
+    const result = parseArgs({
+      argv: ['node', 'freebuff', 'login'],
+      version: '1.0.0',
+    })
+
+    expect(result.command).toBe('login')
+  })
+
+  test('allows cwd before the login command', () => {
+    const result = parseArgs({
+      argv: ['node', 'freebuff', '--cwd', '/tmp', 'login'],
+      version: '1.0.0',
+    })
+
+    expect(result.cwd).toBe('/tmp')
+    expect(result.command).toBe('login')
+  })
+
+  test('allows cwd after the login command', () => {
+    const result = parseArgs({
       argv: ['node', 'freebuff', 'login', '--cwd', '/tmp'],
       version: '1.0.0',
-    }
-
-    const result = parseArgs(opts)
+    })
 
     expect(result.cwd).toBe('/tmp')
     expect(result.command).toBe('login')
