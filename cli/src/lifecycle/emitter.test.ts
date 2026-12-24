@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openSync, closeSync, readFileSync, unlinkSync } from 'node:fs'
-import { createServer, type Server } from 'node:net'
+import { createServer, type Server, type Socket } from 'node:net'
 
 import { createEmitter } from './emitter'
 import type {
@@ -190,6 +190,7 @@ describe('lifecycle emitter', () => {
       emitter.subscribe((event) => seen.push(event.type))
       emitter.emit({ type: 'session_started', sessionId: 's1', cwd: '/tmp' })
       expect(seen).toEqual(['session_started'])
+      emitter.close()
       delete process.env.FREEBUFF_LIFECYCLE_SOCKET
       delete process.env.FREEBUFF_LIFECYCLE_PANE_ID
     })
@@ -364,6 +365,127 @@ describe('lifecycle emitter', () => {
         })
       } finally {
         cleanup()
+      }
+    }, 5000)
+
+    test('reconnects for events after session_ended', async () => {
+      clearSinkEnv()
+      const socketPath = join(
+        tmpdir(),
+        `lifecycle-reconnect-${Date.now()}-${Math.random().toString(36).slice(2)}.sock`,
+      )
+      const connections: string[][] = []
+      const sockets = new Set<Socket>()
+      const server: Server = createServer((socket) => {
+        const chunks: string[] = []
+        connections.push(chunks)
+        sockets.add(socket)
+        socket.on('close', () => sockets.delete(socket))
+        socket.on('data', (data) => chunks.push(data.toString()))
+      })
+      await new Promise<void>((resolve) =>
+        server.listen(socketPath, () => resolve()),
+      )
+      let emitter: ReturnType<typeof createEmitter> | null = null
+      const lines = (index: number) =>
+        connections[index]
+          .join('')
+          .split('\n')
+          .filter(Boolean)
+          .map((line) => JSON.parse(line))
+      try {
+        process.env.FREEBUFF_LIFECYCLE_SOCKET = socketPath
+        emitter = createEmitter()
+        emitter.emit({ type: 'session_started', sessionId: 's1', cwd: '/tmp' })
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        emitter.emit({
+          type: 'session_ended',
+          sessionId: 's1',
+          reason: 'user_exit',
+        })
+        // A chat reset emits the next session immediately after session_ended.
+        emitter.emit({ type: 'session_started', sessionId: 's2', cwd: '/tmp' })
+        emitter.emit({ type: 'session_ready', sessionId: 's2' })
+        await new Promise((resolve) => setTimeout(resolve, 250))
+        expect(connections).toHaveLength(2)
+        expect(lines(0)[0].type).toBe('lifecycle_hello')
+        expect(
+          lines(0)
+            .slice(1)
+            .map((e) => e.type),
+        ).toEqual(['session_started', 'session_ended'])
+        expect(lines(1)[0].type).toBe('lifecycle_hello')
+        expect(lines(1).slice(1)).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              type: 'session_started',
+              sessionId: 's2',
+            }),
+            expect.objectContaining({ type: 'session_ready', sessionId: 's2' }),
+          ]),
+        )
+      } finally {
+        emitter?.close()
+        for (const socket of sockets) socket.destroy()
+        await new Promise<void>((resolve) => server.close(() => resolve()))
+        try {
+          unlinkSync(socketPath)
+        } catch {}
+        clearSinkEnv()
+      }
+    }, 5000)
+
+    test('reconnects after a failed connect once the consumer is listening', async () => {
+      clearSinkEnv()
+      const socketPath = join(
+        tmpdir(),
+        `lifecycle-retry-${Date.now()}-${Math.random().toString(36).slice(2)}.sock`,
+      )
+      let emitter: ReturnType<typeof createEmitter> | null = null
+      let server: Server | null = null
+      try {
+        process.env.FREEBUFF_LIFECYCLE_SOCKET = socketPath
+        emitter = createEmitter()
+        emitter.emit({ type: 'session_started', sessionId: 's1', cwd: '/tmp' })
+        await new Promise((resolve) => setTimeout(resolve, 50))
+
+        const chunks: string[] = []
+        const sockets = new Set<Socket>()
+        server = createServer((socket) => {
+          sockets.add(socket)
+          socket.on('close', () => sockets.delete(socket))
+          socket.on('data', (data) => chunks.push(data.toString()))
+        })
+        await new Promise<void>((resolve) =>
+          server!.listen(socketPath, () => resolve()),
+        )
+
+        emitter.emit({ type: 'state_changed', state: 'working' })
+        await new Promise((resolve) => setTimeout(resolve, 300))
+        const parsed = chunks
+          .join('')
+          .split('\n')
+          .filter(Boolean)
+          .map((line) => JSON.parse(line))
+        expect(parsed[0].type).toBe('lifecycle_hello')
+        expect(parsed.slice(1)).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              type: 'state_changed',
+              state: 'working',
+            }),
+          ]),
+        )
+        for (const socket of sockets) socket.destroy()
+      } finally {
+        emitter?.close()
+        if (server) {
+          await new Promise<void>((resolve) => server!.close(() => resolve()))
+        }
+        try {
+          unlinkSync(socketPath)
+        } catch {}
+        clearSinkEnv()
       }
     }, 5000)
 

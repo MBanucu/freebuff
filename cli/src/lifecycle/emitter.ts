@@ -50,6 +50,8 @@ function createFDSink(fd: number): NDJSONSink {
 }
 
 const SOCKET_BUFFER_CAP = 256
+const SOCKET_RETRY_BASE_MS = 50
+const SOCKET_RETRY_MAX_MS = 5000
 
 function helloLine(): string {
   const paneId = process.env.FREEBUFF_LIFECYCLE_PANE_ID
@@ -63,6 +65,11 @@ function helloLine(): string {
   return `${JSON.stringify(hello)}\n`
 }
 
+interface PendingSocketLine {
+  line: string
+  final: boolean
+}
+
 /**
  * Socket transport for external consumers.
  *
@@ -70,94 +77,153 @@ function helloLine(): string {
  *   first line on the wire, followed by buffered events in seq order.
  * - Events emitted before the connection completes are buffered in order
  *   (bounded at SOCKET_BUFFER_CAP lines; beyond that, new lines drop).
- * - No reconnect: a failed connect or a dead consumer disables the sink
- *   for the rest of the process. This avoids reconnect storms and keeps a
- *   broken consumer off the TUI's critical path.
+ * - A failed connection or a dropped consumer is retried with capped
+ *   exponential backoff while events are pending, so a restarted consumer
+ *   or a new chat session after `session_ended` gets a fresh handshake.
  * - Writes never block or throw into the caller.
- * - A final line (session_ended) is flushed best-effort, then the socket
- *   is ended.
+ * - A final line (session_ended) is flushed best-effort, then that socket
+ *   is ended. Later events start a new connection with a new handshake.
  */
 function createSocketSink(socketPath: string): NDJSONSink {
+  const pending: PendingSocketLine[] = []
   let socket: Socket | null = null
   let connected = false
-  let dead = false
-  let endAfterFlush = false
-  const buffer: string[] = []
+  let closed = false
+  let retryTimer: ReturnType<typeof setTimeout> | null = null
+  let retryDelayMs = SOCKET_RETRY_BASE_MS
+
+  const clearRetry = () => {
+    if (retryTimer !== null) {
+      clearTimeout(retryTimer)
+      retryTimer = null
+    }
+  }
+
+  const detach = (current: Socket) => {
+    if (socket === current) {
+      socket = null
+      connected = false
+    }
+  }
+
+  const scheduleRetry = () => {
+    if (closed || retryTimer !== null || pending.length === 0) return
+    const delay = retryDelayMs
+    retryDelayMs = Math.min(retryDelayMs * 2, SOCKET_RETRY_MAX_MS)
+    retryTimer = setTimeout(() => {
+      retryTimer = null
+      ensureConnected()
+    }, delay)
+    const timeout = retryTimer as { unref?: () => void }
+    timeout.unref?.()
+  }
+
+  const fail = (current: Socket) => {
+    const wasCurrent = socket === current
+    detach(current)
+    try {
+      current.destroy()
+    } catch {}
+    if (wasCurrent) scheduleRetry()
+  }
 
   const flush = () => {
-    if (!socket || !connected) return
-    try {
-      for (const line of buffer) socket.write(line)
-      buffer.length = 0
-      if (endAfterFlush) socket.end()
-    } catch {
-      dead = true
-      buffer.length = 0
+    const current = socket
+    if (!current || !connected) return
+    while (pending.length > 0) {
+      const item = pending[0]
+      try {
+        current.write(item.line)
+      } catch {
+        fail(current)
+        return
+      }
+      pending.shift()
+      if (item.final) {
+        detach(current)
+        try {
+          current.end()
+        } catch {
+          current.destroy()
+        }
+        if (pending.length > 0) ensureConnected()
+        return
+      }
     }
   }
 
   const ensureConnected = () => {
-    if (socket || dead) return
+    if (closed || socket) return
+    clearRetry()
+    let current: Socket
     try {
-      socket = createConnection({ path: socketPath })
-      socket.on('connect', () => {
-        connected = true
-        try {
-          socket?.write(helloLine())
-        } catch {
-          dead = true
-          return
-        }
-        flush()
-      })
-      socket.on('error', () => {
-        dead = true
-        connected = false
-        buffer.length = 0
-        socket?.destroy()
-        socket = null
-      })
-      socket.on('close', () => {
-        connected = false
-        socket = null
-        if (buffer.length > 0) dead = true
-      })
+      current = createConnection({ path: socketPath })
     } catch {
-      dead = true
+      scheduleRetry()
+      return
     }
+    socket = current
+    connected = false
+    current.on('connect', () => {
+      if (socket !== current) {
+        current.destroy()
+        return
+      }
+      connected = true
+      retryDelayMs = SOCKET_RETRY_BASE_MS
+      try {
+        current.write(helloLine())
+      } catch {
+        fail(current)
+        return
+      }
+      flush()
+    })
+    current.on('error', () => fail(current))
+    current.on('close', () => {
+      if (socket !== current) return
+      socket = null
+      connected = false
+      scheduleRetry()
+    })
   }
 
   return {
     writeLine(line: string, opts?: { final?: boolean }) {
-      if (dead) return
+      if (closed) return
       const full = line.endsWith('\n') ? line : line + '\n'
-      if (opts?.final) endAfterFlush = true
-      ensureConnected()
-      if (socket && connected && buffer.length === 0) {
-        try {
-          socket.write(full)
-          if (endAfterFlush) socket.end()
-          return
-        } catch {
-          dead = true
-          return
-        }
+      if (pending.length < SOCKET_BUFFER_CAP) {
+        pending.push({ line: full, final: opts?.final === true })
       }
-      if (buffer.length < SOCKET_BUFFER_CAP) {
-        buffer.push(full)
+      if (socket && connected) {
+        flush()
+      } else if (!socket && retryTimer === null) {
+        ensureConnected()
       }
-      // Beyond the cap the line drops; the consumer is too slow or gone.
-      flush()
     },
     close() {
-      endAfterFlush = true
-      flush()
-      if (socket && !connected) {
-        // Never connected: nothing to flush to; drop quietly.
-        socket.destroy()
+      if (closed) return
+      closed = true
+      clearRetry()
+      if (socket && connected) {
+        flush()
+        const current = socket
+        if (current) {
+          socket = null
+          connected = false
+          try {
+            current.end()
+          } catch {
+            current.destroy()
+          }
+        }
+      } else if (socket) {
+        const current = socket
         socket = null
-        dead = true
+        connected = false
+        current.destroy()
       }
+      pending.length = 0
     },
   }
 }
