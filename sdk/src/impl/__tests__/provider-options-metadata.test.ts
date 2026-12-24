@@ -106,5 +106,39 @@ describe('getProviderOptions — codebuff_metadata', () => {
     expect(meta).not.toHaveProperty('gravity_end_user_agent')
     expect(meta).not.toHaveProperty('gravity_ad_session_id')
   })
+
+  it('mirrors a valid freebuff_reasoning_effort metadata value into codebuff.reasoningEffort', () => {
+    const opts = getProviderOptions({
+      ...baseParams,
+      extraCodebuffMetadata: { freebuff_reasoning_effort: 'high' },
+    })
+    expect((opts.codebuff as any).reasoningEffort).toBe('high')
+    expect((opts.codebuff as any).codebuff_metadata.freebuff_reasoning_effort).toBe(
+      'high',
+    )
+  })
+
+  it('keeps an explicit codebuff.reasoningEffort over the metadata value', () => {
+    const opts = getProviderOptions({
+      ...baseParams,
+      providerOptions: { codebuff: { reasoningEffort: 'low' } },
+      extraCodebuffMetadata: { freebuff_reasoning_effort: 'high' },
+    })
+    expect((opts.codebuff as any).reasoningEffort).toBe('low')
+  })
+
+  it('adds no reasoningEffort for an invalid or missing metadata value', () => {
+    const invalid = getProviderOptions({
+      ...baseParams,
+      extraCodebuffMetadata: { freebuff_reasoning_effort: 'bogus' },
+    })
+    expect(invalid.codebuff).not.toHaveProperty('reasoningEffort')
+
+    const missing = getProviderOptions({
+      ...baseParams,
+      extraCodebuffMetadata: { freebuff_instance_id: 'abc-123' },
+    })
+    expect(missing.codebuff).not.toHaveProperty('reasoningEffort')
+  })
 })
 
