@@ -615,10 +615,17 @@ export function useFreebuffSession({
     let consecutiveFailures = 0
     let protocolRefreshPending = false
     // An update restart hands its claim over explicitly; a crash leaves only
-    // the dead process's record. Either way the hour already bought resumes.
-    const updateHandoff = consumeFreebuffSessionRelaunch(token)
+    // the dead process's record. Either way the hour already bought resumes,
+    // but an explicit `--model` launch resumes only that model's hour.
+    const consumeOptions =
+      useFreebuffModelStore.getState().launchModelOverride !== null
+        ? { model: getSelectedFreebuffModel() }
+        : {}
+    const updateHandoff = consumeFreebuffSessionRelaunch(token, consumeOptions)
     if (updateHandoff) forgetCrashRecordsFor(updateHandoff.instanceId)
-    const relaunch = updateHandoff ?? consumeCrashedFreebuffSession(token)
+    const relaunch =
+      updateHandoff ??
+      consumeCrashedFreebuffSession(token, Date.now(), consumeOptions)
     if (relaunch) {
       logger.info(
         { model: relaunch.model, via: updateHandoff ? 'update' : 'crash' },
