@@ -7,6 +7,8 @@ import {
   FREEBUFF_DEEPSEEK_V4_FLASH_MODEL_ID,
   FREEBUFF_MIMO_V25_MODEL_ID,
   FREEBUFF_MIMO_V26_PRO_MODEL_ID,
+  FREEBUFF_SOLAR_MINI_4_MODEL_ID,
+  FREEBUFF_SOLAR_PRO_4_MODEL_ID,
 } from '@codebuff/common/constants/freebuff-models'
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 
@@ -16,11 +18,13 @@ import {
   setFreebuffCatalog,
   useFreebuffCatalogStore,
 } from '../../state/freebuff-catalog-store'
+import { catalogFreebuffModelDirectory } from '../freebuff-model-directory'
 import { useFreebuffChatStore } from '../../state/freebuff-chat-store'
 import {
   freebuffDefaultModelForSession,
   getEffectiveFreebuffReasoningEffort,
   getSelectedFreebuffModel,
+  getSelectedFreebuffRequestedReasoningEffort,
   persistFreebuffModelPick,
   useFreebuffModelStore,
 } from '../../state/freebuff-model-store'
@@ -514,6 +518,102 @@ describe('reasoning effort per catalog row', () => {
       ]),
     )
     expect(getEffectiveFreebuffReasoningEffort('m-flash')).toBe('low')
+  })
+
+  test('inherits compiled reasoning fields through legacy digests', () => {
+    const directory = catalogFreebuffModelDirectory(
+      catalogFixture([
+        catalogRow('m-solar-pro', {
+          displayName: 'Solar Pro 4',
+          legacyIds: [FREEBUFF_SOLAR_PRO_4_MODEL_ID],
+        }),
+      ]),
+    )
+    expect(directory.efforts('m-solar-pro')).toEqual([
+      'low',
+      'medium',
+      'high',
+      'xhigh',
+      'max',
+    ])
+    expect(directory.defaultEffort('m-solar-pro')).toBe('medium')
+    expect(directory.get('m-solar-pro').efforts).toEqual([
+      'low',
+      'medium',
+      'high',
+      'xhigh',
+      'max',
+    ])
+    expect(directory.get('m-solar-pro').defaultEffort).toBe('medium')
+    expect(directory.get('m-solar-pro').reasoningEffort).toBe('medium')
+  })
+
+  test('catalog-provided reasoning fields win over compiled ones', () => {
+    const directory = catalogFreebuffModelDirectory(
+      catalogFixture([
+        catalogRow('m-solar-pro', {
+          displayName: 'Solar Pro 4',
+          legacyIds: [FREEBUFF_SOLAR_PRO_4_MODEL_ID],
+          efforts: ['low', 'high'],
+          defaultEffort: 'high',
+          reasoningEffort: 'high',
+        }),
+      ]),
+    )
+    expect(directory.efforts('m-solar-pro')).toEqual(['low', 'high'])
+    expect(directory.defaultEffort('m-solar-pro')).toBe('high')
+    expect(directory.get('m-solar-pro').efforts).toEqual(['low', 'high'])
+  })
+
+  test('/reasoning offers the inherited ladder in catalog mode', () => {
+    applyFreebuffCatalog(
+      catalogFixture([
+        catalogRow('m-solar-pro', {
+          displayName: 'Solar Pro 4',
+          legacyIds: [FREEBUFF_SOLAR_PRO_4_MODEL_ID],
+        }),
+      ]),
+    )
+    const directory = getFreebuffModelDirectory()
+    expect(directory.efforts('m-solar-pro')?.length).toBeGreaterThan(0)
+    expect(directory.defaultEffort('m-solar-pro')).toBe('medium')
+  })
+
+  test('sends the compiled default for an omitted row and a saved override for a pick', () => {
+    applyFreebuffCatalog(
+      catalogFixture([
+        catalogRow('m-solar-pro', {
+          displayName: 'Solar Pro 4',
+          legacyIds: [FREEBUFF_SOLAR_PRO_4_MODEL_ID],
+        }),
+        catalogRow('m-solar-mini', {
+          displayName: 'Solar Mini 4.5',
+          legacyIds: [FREEBUFF_SOLAR_MINI_4_MODEL_ID],
+        }),
+        catalogRow('m-mimo', {
+          displayName: 'MiMo',
+          legacyIds: [FREEBUFF_MIMO_V25_MODEL_ID],
+        }),
+        catalogRow('m-flash', {
+          displayName: 'Flash',
+          legacyIds: [FREEBUFF_DEEPSEEK_V4_FLASH_MODEL_ID],
+          efforts: ['low', 'high'],
+          defaultEffort: 'high',
+        }),
+      ]),
+    )
+    useFreebuffModelStore.setState({
+      selectedModel: 'm-solar-pro',
+      reasoningEffortByModel: {},
+    })
+    expect(getSelectedFreebuffRequestedReasoningEffort()).toBe('medium')
+    useFreebuffModelStore.getState().setReasoningEffort('m-solar-pro', 'xhigh')
+    expect(getSelectedFreebuffRequestedReasoningEffort()).toBe('xhigh')
+    // Other models send nothing without an override.
+    for (const model of ['m-solar-mini', 'm-mimo', 'm-flash']) {
+      useFreebuffModelStore.setState({ selectedModel: model })
+      expect(getSelectedFreebuffRequestedReasoningEffort()).toBeNull()
+    }
   })
 })
 

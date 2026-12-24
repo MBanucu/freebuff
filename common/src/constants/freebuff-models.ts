@@ -2743,6 +2743,13 @@ const GEMINI_4_ARGON_MODEL = {
  *
  * FREE AS A PROMOTION from 2026-10-05 (SOLAR_PRICE_CHANGES), open-ended, and
  * listed in the pickers' Unlimited section.
+ *
+ * Reasoning runs through Upstage's OpenAI-compatible `reasoning_effort`
+ * parameter: omitted or null is off, and low/medium/high/xhigh/max turn it on,
+ * with traces returned in `choices[].message.reasoning` (streaming
+ * `delta.reasoning`). `minimal` is omitted because Upstage treats none and
+ * minimal as off. The row defaults to medium so turns think unless the user
+ * picks another rung.
  */
 const SOLAR_PRO_4_MODEL = {
   id: FREEBUFF_SOLAR_PRO_4_MODEL_ID,
@@ -2757,6 +2764,11 @@ const SOLAR_PRO_4_MODEL = {
   dataUse: 'training',
   premium: FREEBUFF_SOLAR_PRO_4_ENTITLEMENT.fullAccess.premium,
   multimodal: false,
+  // Upstage's provider-native ladder, ascending. No `minimal`: Upstage treats
+  // none and minimal as off, and Freebuff has no none effort. No `ultra`.
+  reasoningEffort: 'medium',
+  efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+  defaultEffort: 'medium',
   // PROMOTIONAL, by product decision (2026-10-05): 0 Freebucks is a temporary
   // price. Clear it with the schedule entry that ends the promotion.
   promotional: SOLAR_PROMOTIONAL,
@@ -2781,7 +2793,7 @@ const SOLAR_PRO_4_MODEL = {
  * list-price invoice from Upstage would be the reason to add a phase there.
  *
  * Reasoning is OFF by default at Upstage (`default_enabled: false`) and the
- * row runs bare, as Pro 4 did.
+ * row runs bare; Pro 4 is the row that opts into an effort ladder.
  *
  * FREE AS A PROMOTION from 2026-10-08 (SOLAR_PRICE_CHANGES), open-ended like
  * Pro 4's, and listed beside it in the pickers' Unlimited section.

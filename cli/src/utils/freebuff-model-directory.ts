@@ -25,10 +25,12 @@ import {
   FREEBUFF_DEFAULT_CONTEXT_WINDOW,
   FREEBUFF_LIMITED_OFFER_MODEL_IDS,
   FREEBUFF_MODEL_CONTEXT_WINDOWS,
+  SUPPORTED_FREEBUFF_MODELS,
   freebuffWithdrawnModelMessage,
   getFreebuffModel,
   getFreebuffModelDefaultEffort,
   getFreebuffModelEfforts,
+  getFreebuffModelReasoningEffort,
   getFreebuffModelSupersededBy,
   getFreebuffModelUnavailableLabel,
   getFreebuffModelsForAccessTier,
@@ -43,6 +45,7 @@ import {
 } from '@codebuff/common/constants/freebuff-models'
 import {
   findFreebuffCatalogRowForLegacyId,
+  freebuffLegacyModelDigest,
   listableFreebuffCatalogRows,
 } from '@codebuff/common/types/freebuff-model-catalog'
 import { freebuffPlanRequired } from '@codebuff/common/util/freebuff-model-selection'
@@ -158,9 +161,62 @@ export const compiledFreebuffModelDirectory: FreebuffModelDirectory = {
  * no client release. Availability is always `always`: a row the server does
  * not want joined is one it does not list, or lists `locked`.
  */
+/**
+ * The compiled reasoning metadata for the model a catalog row replaces, found
+ * through its legacy digests. Catalog rows that omit reasoning metadata still
+ * get the compiled ladder so `/reasoning` and the store can answer for them.
+ */
+function compiledReasoningForCatalogRow(
+  row: Pick<FreebuffCatalogRow, 'legacyDigests'>,
+): {
+  reasoningEffort?: FreebuffModelOption['reasoningEffort']
+  efforts?: readonly ReasoningEffort[]
+  defaultEffort?: ReasoningEffort
+} {
+  for (const digest of row.legacyDigests ?? []) {
+    const compiled = SUPPORTED_FREEBUFF_MODELS.find(
+      (model) => freebuffLegacyModelDigest(model.id) === digest,
+    )
+    if (!compiled) continue
+    const efforts = getFreebuffModelEfforts(compiled.id)
+    const defaultEffort = getFreebuffModelDefaultEffort(compiled.id)
+    const reasoningEffort = getFreebuffModelReasoningEffort(compiled.id)
+    if (!efforts && !defaultEffort && !reasoningEffort) return {}
+    return {
+      ...(reasoningEffort
+        ? {
+            reasoningEffort:
+              reasoningEffort as FreebuffModelOption['reasoningEffort'],
+          }
+        : {}),
+      ...(efforts ? { efforts } : {}),
+      ...(defaultEffort ? { defaultEffort } : {}),
+    }
+  }
+  return {}
+}
+
+/** Reasoning fields for a catalog row: catalog-provided values win, and an
+ *  omitted set falls back to the compiled row matched by legacy digests. */
+function catalogRowReasoning(row: FreebuffCatalogRow) {
+  const hasCatalogReasoning = Boolean(
+    row.efforts?.length || row.defaultEffort || row.reasoningEffort,
+  )
+  if (hasCatalogReasoning) {
+    return {
+      reasoningEffort: (row.reasoningEffort ??
+        row.defaultEffort) as FreebuffModelOption['reasoningEffort'] | undefined,
+      efforts: row.efforts?.length ? row.efforts : undefined,
+      defaultEffort: row.defaultEffort,
+    }
+  }
+  return compiledReasoningForCatalogRow(row)
+}
+
 export function freebuffCatalogRowModelOption(
   row: FreebuffCatalogRow,
 ): FreebuffModelOption {
+  const reasoning = catalogRowReasoning(row)
   return {
     id: row.key,
     displayName: row.displayName,
@@ -173,14 +229,13 @@ export function freebuffCatalogRowModelOption(
     multimodal: row.multimodal,
     // Display only (the server owns the wire effort), so the option's
     // narrower provider-scale union is widened rather than a rung dropped.
-    ...(row.reasoningEffort || row.defaultEffort
-      ? {
-          reasoningEffort: (row.reasoningEffort ??
-            row.defaultEffort) as FreebuffModelOption['reasoningEffort'],
-        }
+    ...(reasoning.reasoningEffort
+      ? { reasoningEffort: reasoning.reasoningEffort }
       : {}),
-    ...(row.efforts?.length ? { efforts: row.efforts } : {}),
-    ...(row.defaultEffort ? { defaultEffort: row.defaultEffort } : {}),
+    ...(reasoning.efforts?.length ? { efforts: reasoning.efforts } : {}),
+    ...(reasoning.defaultEffort
+      ? { defaultEffort: reasoning.defaultEffort }
+      : {}),
   }
 }
 
@@ -239,14 +294,19 @@ export function catalogFreebuffModelDirectory(
     isPickerModel: (id) => rowFor(id) !== undefined,
     row: rowFor,
     efforts: (id) => {
-      const efforts = rowFor(id)?.efforts
+      const row = rowFor(id)
+      const efforts = row ? catalogRowReasoning(row).efforts : undefined
       return efforts && efforts.length > 0 ? efforts : null
     },
     defaultEffort: (id) => {
       const row = rowFor(id)
-      if (!row?.efforts?.length) return null
+      if (!row) return null
+      const reasoning = catalogRowReasoning(row)
+      if (!reasoning.efforts?.length) return null
       // Same rule as the compiled ladder: no stated default means the top.
-      return row.defaultEffort ?? row.efforts[row.efforts.length - 1]!
+      return (
+        reasoning.defaultEffort ?? reasoning.efforts[reasoning.efforts.length - 1]!
+      )
     },
     isAvailable: (id) => rowFor(id) !== undefined,
     unavailableLabel: () => undefined,
