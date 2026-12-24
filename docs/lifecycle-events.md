@@ -235,12 +235,14 @@ Transport guarantees:
   before the connection completes are buffered and delivered in order
   after the handshake. The buffer is bounded (256 lines); beyond that,
   new lines drop rather than block the CLI.
-- There is no reconnect. A failed connect or a dead consumer disables
-  the sink for the rest of the process, so a broken consumer can never
-  cause reconnect storms or slow the interface. Writes never block or
-  throw into the CLI.
-- `session_ended` is flushed best-effort before the socket is ended, so
-  a consumer that stays connected sees the final event and then EOF.
+- A failed connect or a dropped consumer is retried with capped
+  exponential backoff (50 ms to 5 s) while events are pending, so a
+  restarted consumer receives the buffered events after a fresh handshake.
+  Writes never block or throw into the CLI.
+- `session_ended` is flushed best-effort before that connection is ended,
+  so a consumer that stays connected sees the final event and then EOF.
+  Events emitted after it (for example the next chat session after a
+  reset) open a new connection with a new handshake.
 
 `FREEBUFF_LIFECYCLE_FD` (a numeric file descriptor) remains available as
 a plain NDJSON sink without the handshake, for a parent process that

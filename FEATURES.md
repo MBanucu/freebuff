@@ -49,8 +49,11 @@ Transport is environment-gated and strictly a no-op when unconfigured:
   `{"type":"lifecycle_hello","version":1,"context":{"paneId":...},"pid":N,"cwd":"..."}`
   (pane id from `FREEBUFF_LIFECYCLE_PANE_ID`, omitted context when unset),
   then streams events in `seq` order. Events emitted before connect are
-  buffered up to 256 lines; there is no reconnect; write failures never
-  block or throw into the TUI.
+  buffered up to 256 lines; failed connects and dropped consumers are
+  retried with capped backoff (50 ms to 5 s) while events are pending,
+  with a fresh handshake per connection; write failures never block or
+  throw into the TUI. `session_ended` ends its connection after flushing;
+  later events open a new connection.
 - `FREEBUFF_LIFECYCLE_FD` streams plain NDJSON to an inherited numeric file
   descriptor.
 - In-process consumers can `subscribe()` to the emitter.
