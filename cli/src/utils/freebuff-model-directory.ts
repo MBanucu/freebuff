@@ -153,15 +153,6 @@ export const compiledFreebuffModelDirectory: FreebuffModelDirectory = {
 }
 
 /**
- * A catalog row in the shape the picker already draws. `id` is the KEY.
- *
- * The compiled presentation flags (`isNew`, `experimental`, `promotional`,
- * ...) stay unset on purpose: a catalog row says all of that through its
- * `badges`, which the picker draws generically, so a new kind of pill needs
- * no client release. Availability is always `always`: a row the server does
- * not want joined is one it does not list, or lists `locked`.
- */
-/**
  * The compiled reasoning metadata for the model a catalog row replaces, found
  * through its legacy digests. Catalog rows that omit reasoning metadata still
  * get the compiled ladder so `/reasoning` and the store can answer for them.
@@ -213,6 +204,15 @@ function catalogRowReasoning(row: FreebuffCatalogRow) {
   return compiledReasoningForCatalogRow(row)
 }
 
+/**
+ * A catalog row in the shape the picker already draws. `id` is the KEY.
+ *
+ * The compiled presentation flags (`isNew`, `experimental`, `promotional`,
+ * ...) stay unset on purpose: a catalog row says all of that through its
+ * `badges`, which the picker draws generically, so a new kind of pill needs
+ * no client release. Availability is always `always`: a row the server does
+ * not want joined is one it does not list, or lists `locked`.
+ */
 export function freebuffCatalogRowModelOption(
   row: FreebuffCatalogRow,
 ): FreebuffModelOption {
