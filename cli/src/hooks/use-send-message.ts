@@ -18,7 +18,7 @@ import { createStreamController } from './stream-state'
 import { useChatStore } from '../state/chat-store'
 import { getFreebuffInstanceId } from './use-freebuff-session'
 import {
-  getSelectedFreebuffReasoningEffort,
+  getSelectedFreebuffRequestedReasoningEffort,
   getSelectedFreebuffModel,
 } from '../state/freebuff-model-store'
 import { getCodebuffClient } from '../utils/codebuff-client'
@@ -877,14 +877,16 @@ export const useSendMessage = ({
         })
 
         const freebuffInstanceId = getFreebuffInstanceId()
-        // The user's reasoning picker choice, when they made one. Read HERE rather
-        // than captured earlier so a mid-session change lands on the very next
-        // message without restarting the session. Null means "send nothing",
-        // which is what makes the server fall back to the catalog default —
-        // sending the default explicitly instead would make every turn look
-        // like a deliberate user choice and would override an agent's own
-        // declared reasoning (see applyFreebuffReasoningDefaults).
-        const freebuffReasoningEffort = getSelectedFreebuffReasoningEffort()
+        // The user's reasoning picker choice, when they made one, or the
+        // compiled default for a catalog row that omits its own reasoning
+        // metadata (Solar Pro 4). Read HERE rather than captured earlier so a
+        // mid-session change lands on the very next message without restarting
+        // the session. Null means "send nothing", which is what makes the
+        // server fall back to the catalog default — sending the default
+        // explicitly for other models would override an agent's own declared
+        // reasoning (see applyFreebuffReasoningDefaults).
+        const freebuffReasoningEffort =
+          getSelectedFreebuffRequestedReasoningEffort()
         const priorByok = pinnedByokConnection(previousRunStateRef.current)
         if (
           priorByok &&
