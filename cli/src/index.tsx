@@ -94,6 +94,14 @@ import {
   startClientEnvironmentProbe,
 } from './utils/client-environment'
 import { applyOscDetectedTheme } from './utils/theme-system'
+import {
+  freebuffModelCatalogInitialLoad,
+  startFreebuffModelCatalog,
+} from './utils/freebuff-model-catalog'
+import {
+  applyFreebuffLaunchModelOverride,
+  FreebuffModelLaunchOverrideError,
+} from './state/freebuff-model-store'
 
 import type { CliEnv } from './types/env'
 import type { FileTreeNode } from '@codebuff/common/util/file'
@@ -390,6 +398,7 @@ async function main(): Promise<void> {
     continueId,
     cwd,
     trustAgents,
+    model,
   } = parseArgs()
 
   // The agent registry/build may repaint before the renderer (non-TTY, trust
@@ -676,6 +685,28 @@ async function main(): Promise<void> {
   // the keychain overlap already covers real sessions; this await only fires
   // when startup could not get ahead of the keychain read.
   await storedAuthTokenPromise
+
+  // `--model` selects the model for this launch only. Wait for the first
+  // catalog (bounded) when one can be fetched so a row key resolves, then
+  // apply the override; an unknown value fails visibly.
+  if (model) {
+    const token = getAuthTokenDetails().token
+    if (token) {
+      startFreebuffModelCatalog(token)
+      const initialCatalog = freebuffModelCatalogInitialLoad()
+      if (initialCatalog) await initialCatalog
+    }
+    try {
+      applyFreebuffLaunchModelOverride(model)
+    } catch (error) {
+      if (error instanceof FreebuffModelLaunchOverrideError) {
+        console.error(error.message)
+        process.exit(1)
+      }
+      throw error
+    }
+  }
+
   const renderer = await createCliRenderer({
     backgroundColor: 'transparent',
     exitOnCtrlC: false,
