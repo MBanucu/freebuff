@@ -1,3 +1,4 @@
+import { isReasoningEffort } from '@codebuff/common/constants/reasoning-effort'
 import { models, PROFIT_MARGIN } from '@codebuff/common/old-constants'
 import { buildArray } from '@codebuff/common/util/array'
 import { withoutGravityEndUserMetadata } from '@codebuff/common/types/gravity-index'
@@ -126,11 +127,22 @@ export function getProviderOptions(params: {
     }
   }
 
+  // The server-side metadata field alone does not make the OpenAI-compatible
+  // provider send a top-level reasoning_effort. Mirror a valid value into the
+  // standardized codebuff provider option unless the caller set one already.
+  const metadataEffort = extraCodebuffMetadata?.freebuff_reasoning_effort
+  const reasoningEffort =
+    providerOptions?.codebuff?.reasoningEffort === undefined &&
+    isReasoningEffort(metadataEffort)
+      ? metadataEffort
+      : undefined
+
   return {
     ...providerOptions,
     // Could either be "codebuff" or "openaiCompatible"
     codebuff: {
       ...providerOptions?.codebuff,
+      ...(reasoningEffort !== undefined && { reasoningEffort }),
       // All values here get appended to the request body
       codebuff_metadata: {
         // Caller-supplied keys go first so they can't override reserved
