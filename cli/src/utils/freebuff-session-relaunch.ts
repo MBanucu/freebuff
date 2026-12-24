@@ -2,11 +2,31 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 
+import { getFreebuffModelDirectory } from '../state/freebuff-catalog-store'
 import { getConfigDir } from './auth'
 import { getCliEnv } from './env'
 import { freebuffCliAttemptId } from './freebuff-session-identity'
 
+import type { FreebuffModelDirectory } from './freebuff-model-directory'
+
 type Handoff = { instanceId: string; model: string }
+
+/** Why: a launch `--model` selects one model, but a dead CLI's hour on another
+ *  model must not replace it. Compare canonically so a catalog key and the
+ *  legacy compiled id of the same row still match. */
+export function freebuffSessionModelMatches(
+  recordModel: string,
+  requestedModel: string,
+  directory: Pick<FreebuffModelDirectory, 'row'> = getFreebuffModelDirectory(),
+): boolean {
+  const canonical = (model: string) => directory.row(model)?.key ?? model
+  return canonical(recordModel) === canonical(requestedModel)
+}
+
+export interface ConsumeSessionOptions {
+  /** When set, only a record whose model matches this selection is resumed. */
+  model?: string
+}
 const tokenKey = (token: string) =>
   createHash('sha256').update(token).digest('hex')
 function handoffPath(): string | undefined {
@@ -43,9 +63,11 @@ export function saveFreebuffSessionForRelaunch(
 
 export function consumeFreebuffSessionRelaunch(
   token: string,
+  options: ConsumeSessionOptions = {},
 ): Handoff | undefined {
   const file = handoffPath()
   if (!file) return undefined
+  let keepFile = false
   try {
     const value = JSON.parse(fs.readFileSync(file, 'utf8'))
     if (
@@ -56,14 +78,24 @@ export function consumeFreebuffSessionRelaunch(
       typeof value.instanceId === 'string' &&
       freebuffCliAttemptId(value.instanceId) &&
       typeof value.model === 'string'
-    )
+    ) {
+      if (
+        options.model !== undefined &&
+        !freebuffSessionModelMatches(value.model, options.model)
+      ) {
+        keepFile = true
+        return undefined
+      }
       return { instanceId: value.instanceId, model: value.model }
+    }
   } catch {
     // Missing/stale handoffs are ordinary startup, never an account-wide search.
   } finally {
-    try {
-      fs.unlinkSync(file)
-    } catch {}
+    if (!keepFile) {
+      try {
+        fs.unlinkSync(file)
+      } catch {}
+    }
   }
   return undefined
 }
@@ -184,6 +216,7 @@ function readLiveRecords(): Array<{ file: string; record: LiveRecord }> {
 export function consumeCrashedFreebuffSession(
   token: string,
   now = Date.now(),
+  options: ConsumeSessionOptions = {},
 ): Handoff | undefined {
   const key = tokenKey(token)
   const records = readLiveRecords()
@@ -207,6 +240,11 @@ export function consumeCrashedFreebuffSession(
         } catch {}
         return false
       }
+      if (
+        options.model !== undefined &&
+        !freebuffSessionModelMatches(record.model, options.model)
+      )
+        return false
       return (
         record.tokenKey === key && !heldByLiveOwner.has(record.instanceId)
       )

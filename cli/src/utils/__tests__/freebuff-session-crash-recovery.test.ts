@@ -11,6 +11,9 @@ import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { FREEBUFF_MIMO_V25_MODEL_ID } from '@codebuff/common/constants/freebuff-models'
+
+import { setFreebuffCatalog } from '../../state/freebuff-catalog-store'
 import { useFreebuffSessionStore } from '../../state/freebuff-session-store'
 import * as auth from '../auth'
 import {
@@ -19,6 +22,10 @@ import {
   isProcessAlive,
   recordLiveFreebuffSession,
 } from '../freebuff-session-relaunch'
+import {
+  catalogFixture,
+  catalogRow,
+} from './freebuff-catalog-fixtures'
 
 let configDir: string
 let configSpy: ReturnType<typeof spyOn>
@@ -52,6 +59,7 @@ beforeEach(() => {
   configSpy = spyOn(auth, 'getConfigDir').mockReturnValue(configDir)
 })
 afterEach(() => {
+  setFreebuffCatalog(null)
   configSpy.mockRestore()
   rmSync(configDir, { recursive: true, force: true })
 })
@@ -116,6 +124,42 @@ test('the newest of several crashed hours is resumed first', () => {
   expect(consumeCrashedFreebuffSession('account-a')?.instanceId).toBe(
     'cli:newer',
   )
+})
+
+// Issue #93: `--model` was silently overridden by an older crashed hour from
+// another model. Skip a mismatched record without consuming it, and match a
+// legacy compiled id against its catalog key.
+test('a --model launch skips a newer mismatched crashed hour and resumes the matching older one', () => {
+  setFreebuffCatalog(
+    catalogFixture([
+      catalogRow('m-mimo', {
+        displayName: 'MiMo',
+        legacyIds: [FREEBUFF_MIMO_V25_MODEL_ID],
+      }),
+      catalogRow('m-flash', { displayName: 'Flash' }),
+    ]),
+  )
+  const mismatchedPid = deadPid()
+  const matchingPid = deadPid()
+  writeRecord(mismatchedPid, {
+    instanceId: 'cli:mismatched',
+    model: 'm-flash',
+  })
+  writeRecord(matchingPid, {
+    instanceId: 'cli:matching',
+    model: FREEBUFF_MIMO_V25_MODEL_ID,
+    expiresAt: hour() - 60_000,
+  })
+
+  expect(
+    consumeCrashedFreebuffSession('account-a', Date.now(), { model: 'm-mimo' }),
+  ).toEqual({ instanceId: 'cli:matching', model: FREEBUFF_MIMO_V25_MODEL_ID })
+  expect(
+    existsSync(join(configDir, `freebuff-live-${mismatchedPid}.json`)),
+  ).toBe(true)
+  expect(
+    existsSync(join(configDir, `freebuff-live-${matchingPid}.json`)),
+  ).toBe(false)
 })
 
 test('only CLI multi-session claims are recorded', () => {
