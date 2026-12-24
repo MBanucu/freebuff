@@ -7,6 +7,29 @@ import { ensureSponsoredProjectIdentity } from './utils/sponsored-project-identi
 let projectRoot: string | undefined
 let currentChatId: string | undefined
 
+const chatIdListeners = new Set<(chatId: string) => void>()
+
+/**
+ * Observe conversation switches (continue-load, history resume, /new). The
+ * lifecycle wire uses this to report a stable conversation id to consumers
+ * without relying on runtime UUIDs that change every launch.
+ */
+export function subscribeCurrentChatId(
+  listener: (chatId: string) => void,
+): () => void {
+  chatIdListeners.add(listener)
+  return () => chatIdListeners.delete(listener)
+}
+
+function notifyCurrentChatIdChanged() {
+  if (!currentChatId) return
+  for (const listener of chatIdListeners) listener(currentChatId)
+}
+
+function mintChatId() {
+  return new Date().toISOString().replace(/:/g, '-')
+}
+
 function ensureChatDirectory(dir: string) {
   // Owner-only: chat directories hold transcripts and run state.
   mkdirSync(dir, { recursive: true, mode: 0o700 })
@@ -35,18 +58,26 @@ export function tryGetProjectRoot() {
 
 export function getCurrentChatId() {
   if (!currentChatId) {
-    currentChatId = new Date().toISOString().replace(/:/g, '-')
+    currentChatId = mintChatId()
   }
   return currentChatId
 }
 
+/** The current conversation id without minting one (before any chat exists). */
+export function peekCurrentChatId(): string | undefined {
+  return currentChatId
+}
+
 export function setCurrentChatId(chatId: string) {
+  const changed = currentChatId !== chatId
   currentChatId = chatId
+  if (changed) notifyCurrentChatIdChanged()
   return currentChatId
 }
 
 export function startNewChat() {
-  currentChatId = new Date().toISOString().replace(/:/g, '-')
+  currentChatId = mintChatId()
+  notifyCurrentChatIdChanged()
   return currentChatId
 }
 

@@ -1,6 +1,10 @@
 import { describe, expect, test } from 'bun:test'
 
-import { deriveLifecycleState, type LifecycleStateInput } from './wire'
+import {
+  buildSessionStartedEvent,
+  deriveLifecycleState,
+  type LifecycleStateInput,
+} from './wire'
 
 const base: LifecycleStateInput = {
   sessionId: 'session-1',
@@ -103,5 +107,35 @@ describe('deriveLifecycleState', () => {
         streamingCount: 1,
       }),
     ).toBeUndefined()
+  })
+})
+
+describe('buildSessionStartedEvent', () => {
+  test('carries the conversation id, cwd, and selected model', () => {
+    expect(
+      buildSessionStartedEvent(
+        '2026-12-24T19-17-26.360Z',
+        '/work/freebuff-17',
+        'm-9a7e098cc1',
+      ),
+    ).toEqual({
+      type: 'session_started',
+      sessionId: '2026-12-24T19-17-26.360Z',
+      cwd: '/work/freebuff-17',
+      model: 'm-9a7e098cc1',
+    })
+  })
+
+  test('omits model when unknown so the legacy shape stays unchanged', () => {
+    expect(buildSessionStartedEvent('s-1', '/repo')).toEqual({
+      type: 'session_started',
+      sessionId: 's-1',
+      cwd: '/repo',
+    })
+    expect(buildSessionStartedEvent('s-1', '/repo', '')).toEqual({
+      type: 'session_started',
+      sessionId: 's-1',
+      cwd: '/repo',
+    })
   })
 })

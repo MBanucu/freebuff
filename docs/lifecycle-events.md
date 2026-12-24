@@ -46,11 +46,17 @@ union exported by `cli/src/lifecycle/events.ts`.
 
 Payload:
 
-- `sessionId`: string
+- `sessionId`: string — the conversation id, stable across process restarts
+  (the id `--continue` accepts), not a per-launch runtime UUID
 - `cwd`: string
+- `model`: optional string — the selected model identifier at session start
+  (catalog key, compiled model id, or display name). Consumers may use it as
+  opaque launch metadata and must validate it before running anything.
 
 Fires once when a CLI session begins. `cwd` is the working directory of the
-session. It is the first event of a session.
+session. It is the first event of a session. If the selected model changes
+during a session, the CLI re-emits `session_started` with the same
+`sessionId` and the new `model` so consumers can refresh launch metadata.
 
 ### `session_ready`
 

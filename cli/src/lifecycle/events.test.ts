@@ -12,6 +12,13 @@ const validEvents: LifecycleEvent[] = [
     sessionId: 's-1',
     cwd: '/repo',
   },
+  {
+    ...base,
+    type: 'session_started',
+    sessionId: '2026-12-24T19-17-26.360Z',
+    cwd: '/repo',
+    model: 'm-9a7e098cc1',
+  },
   { ...base, type: 'session_ready', sessionId: 's-1' },
   { ...base, type: 'session_ended', sessionId: 's-1', reason: 'user_exit' },
   { ...base, type: 'session_ended', sessionId: 's-1' },
@@ -61,6 +68,16 @@ describe('isLifecycleEvent', () => {
     ],
     ['missing sessionId', { ...base, type: 'session_ready' }],
     ['missing cwd', { ...base, type: 'session_started', sessionId: 's-1' }],
+    [
+      'non-string model',
+      {
+        ...base,
+        type: 'session_started',
+        sessionId: 's-1',
+        cwd: '/repo',
+        model: 3,
+      },
+    ],
     [
       'non-string reason',
       { ...base, type: 'session_ended', sessionId: 's-1', reason: 3 },

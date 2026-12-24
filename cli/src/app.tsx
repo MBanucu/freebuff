@@ -12,7 +12,7 @@ import { useAuthState } from './hooks/use-auth-state'
 import { useFreebuffModelCatalog } from './hooks/use-freebuff-model-catalog'
 import { useFreebuffSession } from './hooks/use-freebuff-session'
 import { useTerminalFocus } from './hooks/use-terminal-focus'
-import { getProjectRoot, startNewChat } from './project-files'
+import { getCurrentChatId, getProjectRoot, startNewChat } from './project-files'
 import { useChatHistoryStore } from './state/chat-history-store'
 import { stopActiveRun } from './utils/active-run'
 import { useChatStore } from './state/chat-store'
@@ -215,6 +215,9 @@ export const App = ({
     cwd: () => getProjectRoot(),
     chatSurfaceActive: () =>
       !showProjectPicker && !loginGateVisible && !showChatHistory,
+    initialSessionId: effectiveContinueChat
+      ? (effectiveContinueChatId ?? null)
+      : getCurrentChatId(),
   })
 
   // Render project picker FIRST when at home directory or outside a project.

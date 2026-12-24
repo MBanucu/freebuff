@@ -1,13 +1,24 @@
 import { useEffect, useRef } from 'react'
 
+import { peekCurrentChatId, subscribeCurrentChatId } from '../project-files'
 import { useChatStore } from '../state/chat-store'
+import {
+  getSelectedFreebuffModel,
+  useFreebuffModelStore,
+} from '../state/freebuff-model-store'
 import { useFreebuffSessionStore } from '../state/freebuff-session-store'
 import { emit } from './emitter'
-import type { LifecycleState } from './events'
+import type { LifecycleState, SessionStartedEvent } from './events'
 
 export interface LifecycleWireOpts {
   cwd: () => string
   chatSurfaceActive: () => boolean
+  /**
+   * Conversation id for this launch, when the caller knows it before the
+   * chat store loads one (`--continue <id>` or a freshly minted chat). Null
+   * for a bare `--continue`, where the id arrives when the chat loads.
+   */
+  initialSessionId?: string | null
 }
 
 export interface LifecycleStateInput {
@@ -78,6 +89,24 @@ export function deriveLifecycleState(
 }
 
 /**
+ * Draft `session_started` payload. `model` is included only when known, so
+ * older consumers see the exact original shape. The session id is the
+ * conversation id (the `--continue` id), not a per-launch runtime UUID.
+ */
+export function buildSessionStartedEvent(
+  sessionId: string,
+  cwd: string,
+  model?: string | null,
+): Omit<SessionStartedEvent, 'seq' | 'ts'> {
+  return {
+    type: 'session_started',
+    sessionId,
+    cwd,
+    ...(model ? { model } : {}),
+  }
+}
+
+/**
  * Minimal, consumer-neutral lifecycle wiring derived only from observable
  * store state (chat store + free-session store). It does not touch the
  * message queue internals and adds no pre-renderer signal handlers.
@@ -91,7 +120,11 @@ export function useLifecycleWire(opts: LifecycleWireOpts): void {
   const optsRef = useRef(opts)
   optsRef.current = opts
 
+  const sessionIdRef = useRef<string | null>(
+    opts.initialSessionId ?? peekCurrentChatId() ?? null,
+  )
   const startedSessionId = useRef<string | undefined>(undefined)
+  const startedModel = useRef<string | undefined>(undefined)
   const endedSessionId = useRef<string | undefined>(undefined)
   const prevSessionStatus = useRef<string | undefined>(undefined)
   const readyEmittedFor = useRef<string | undefined>(undefined)
@@ -99,18 +132,25 @@ export function useLifecycleWire(opts: LifecycleWireOpts): void {
 
   const observe = () => {
     const chat = useChatStore.getState()
-    const sessionId = chat.chatSessionId
+    const sessionId = sessionIdRef.current ?? undefined
+    const model = getSelectedFreebuffModel()
     const status = useFreebuffSessionStore.getState().session?.status
 
     if (sessionId && startedSessionId.current !== sessionId) {
       startedSessionId.current = sessionId
+      startedModel.current = model
       readyEmittedFor.current = undefined
       prevCoarseState.current = undefined
-      emit({
-        type: 'session_started',
-        sessionId,
-        cwd: optsRef.current.cwd(),
-      })
+      emit(buildSessionStartedEvent(sessionId, optsRef.current.cwd(), model))
+    } else if (
+      sessionId &&
+      startedSessionId.current === sessionId &&
+      startedModel.current !== model
+    ) {
+      // The selected model changes without switching conversations; re-report
+      // the same session so consumers refresh their launch metadata.
+      startedModel.current = model
+      emit(buildSessionStartedEvent(sessionId, optsRef.current.cwd(), model))
     }
 
     if (
@@ -164,9 +204,16 @@ export function useLifecycleWire(opts: LifecycleWireOpts): void {
     observe()
     const unsubChat = useChatStore.subscribe(observe)
     const unsubSession = useFreebuffSessionStore.subscribe(observe)
+    const unsubModel = useFreebuffModelStore.subscribe(observe)
+    const unsubChatId = subscribeCurrentChatId((chatId) => {
+      sessionIdRef.current = chatId
+      observe()
+    })
     return () => {
       unsubChat()
       unsubSession()
+      unsubModel()
+      unsubChatId()
       // A clean quit unmounts the app without a session-status transition,
       // so emit the final session_ended here if it has not fired yet. The
       // emitter flushes it best-effort before closing the socket; if the

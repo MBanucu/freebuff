@@ -41,6 +41,13 @@ export type SessionStartedEvent = LifecycleEventEnvelope & {
   type: 'session_started'
   sessionId: string
   cwd: string
+  /**
+   * Selected model identifier at session start (catalog key, compiled model
+   * id, or display name), when the consumer can use it to rebuild a launch
+   * command. Consumers must treat it as opaque metadata and validate it
+   * before running anything.
+   */
+  model?: string
 }
 
 export type SessionReadyEvent = LifecycleEventEnvelope & {
@@ -139,7 +146,9 @@ export function isLifecycleEvent(value: unknown): value is LifecycleEvent {
   switch (event.type) {
     case 'session_started':
       return (
-        typeof event.sessionId === 'string' && typeof event.cwd === 'string'
+        typeof event.sessionId === 'string' &&
+        typeof event.cwd === 'string' &&
+        (event.model === undefined || typeof event.model === 'string')
       )
     case 'session_ready':
       return typeof event.sessionId === 'string'
