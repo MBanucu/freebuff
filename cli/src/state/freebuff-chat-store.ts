@@ -84,6 +84,26 @@ export function freebuffChatNeedsAdmission() {
   )
 }
 
+/**
+ * Whether mid-turn steering must wait for an admission or model change.
+ *
+ * `freebuffChatNeedsAdmission()` also requires a live session, but a running
+ * turn's SDK loop drains steering at every step boundary on its own. A
+ * session that merely ended, entered its grace window or was rate-limited
+ * does not stop that loop, so only an explicit pending admission, picker,
+ * model change, or active session on another model blocks steering.
+ */
+export function freebuffChatBlocksSteering() {
+  const { session } = useFreebuffSessionStore.getState()
+  const { admission, pickerOpen, nextModel } = useFreebuffChatStore.getState()
+  return (
+    admission !== null ||
+    pickerOpen ||
+    nextModel !== null ||
+    (session?.status === 'active' && session.model !== freebuffChatModel())
+  )
+}
+
 /** Whether the server lets this account's background commands wake its agent, as it last said. */
 export function freebuffBackgroundWakes(): boolean {
   const { session } = useFreebuffSessionStore.getState()
