@@ -1,4 +1,4 @@
-import { freebuffChatNeedsAdmission } from '../state/freebuff-chat-store'
+import { freebuffChatBlocksSteering } from '../state/freebuff-chat-store'
 import { AnalyticsEvent } from '@codebuff/common/constants/analytics-events'
 import { runTerminalCommand } from '@codebuff/sdk'
 
@@ -480,7 +480,7 @@ export async function routeUserPrompt(
     // non-empty queue (steering would deliver this text ahead of earlier
     // submissions), and the window where no run is accepting steering.
     const canSteer =
-      !(!hasSelectedByokConnection() && freebuffChatNeedsAdmission()) &&
+      !(!hasSelectedByokConnection() && freebuffChatBlocksSteering()) &&
       !hasAttachments &&
       !isSlashCommand(trimmed) &&
       useChatStore.getState().pendingBashMessages.length === 0 &&

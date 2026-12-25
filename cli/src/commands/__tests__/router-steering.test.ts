@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test'
 
 import { useChatStore } from '../../state/chat-store'
-import { freebuffChatModel } from '../../state/freebuff-chat-store'
+import {
+  freebuffChatModel,
+  useFreebuffChatStore,
+} from '../../state/freebuff-chat-store'
 import { useFreebuffSessionStore } from '../../state/freebuff-session-store'
 import { useByokSelectionStore } from '../../utils/byok'
 import {
@@ -45,6 +48,11 @@ beforeEach(() => {
   // admission (freebuffChatNeedsAdmission).
   // Freebuff's own source, whatever BYOK selection the settings file holds.
   useByokSelectionStore.setState({ selected: undefined })
+  useFreebuffChatStore.setState({
+    admission: null,
+    pickerOpen: false,
+    nextModel: null,
+  })
   useFreebuffSessionStore.setState({
     session: { status: 'active', model: freebuffChatModel() } as never,
   })
@@ -54,6 +62,11 @@ afterEach(() => {
   __resetSteeringForTests()
   useChatStore.getState().clearPendingBashMessages()
   useFreebuffSessionStore.setState({ session: null })
+  useFreebuffChatStore.setState({
+    admission: null,
+    pickerOpen: false,
+    nextModel: null,
+  })
 })
 
 describe('mid-turn routing', () => {
@@ -147,6 +160,36 @@ describe('mid-turn routing', () => {
     activateSteering('run-1')
     const params = createMockParams({
       inputValue: '/definitely-not-a-command',
+      isStreaming: true,
+    })
+    await routeUserPrompt(params)
+
+    expect(drainSteeringMessages('run-1')).toEqual([])
+    expect(params.addToQueue).toHaveBeenCalledTimes(1)
+  })
+
+  test('a non-active session still steers the running turn', async () => {
+    useFreebuffSessionStore.setState({ session: { status: 'none' } as never })
+    activateSteering('run-1')
+    const params = createMockParams({
+      inputValue: 'keep going on the running turn',
+      isStreaming: true,
+    })
+    await routeUserPrompt(params)
+
+    expect(params.addToQueue).not.toHaveBeenCalled()
+    expect(params.sendMessage).not.toHaveBeenCalled()
+    const drained = drainSteeringMessages('run-1')
+    expect(drained.map((entry) => entry.text)).toEqual([
+      'keep going on the running turn',
+    ])
+  })
+
+  test('a pending model change queues instead of steering', async () => {
+    useFreebuffChatStore.setState({ nextModel: 'other-model' })
+    activateSteering('run-1')
+    const params = createMockParams({
+      inputValue: 'wait for the model switch',
       isStreaming: true,
     })
     await routeUserPrompt(params)
