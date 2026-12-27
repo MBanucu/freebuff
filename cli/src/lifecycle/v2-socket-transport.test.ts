@@ -87,11 +87,8 @@ describe('opt-in v2 socket transport', () => {
     transport.connect('s-1')
     expect(sockets.length).toBe(1)
     const first = sockets[0]!
-    // Hello and snapshot are sent synchronously at connect(), before the
-    // socket connect callback.
-    const preConnect = first.parsed()
-    expect(preConnect[0]?.type).toBe('lifecycle_hello')
-    expect(preConnect[1]?.type).toBe('lifecycle_snapshot')
+    // Writes stay queued until the socket connect callback fires.
+    expect(first.written).toEqual([])
     first.emit('connect')
     const firstLines = first.parsed()
     expect(firstLines[0]).toEqual({
@@ -146,7 +143,7 @@ describe('opt-in v2 socket transport', () => {
     expect(second.written.length).toBe(written)
   })
 
-  test('events emitted right after connect follow the snapshot without a connect callback', () => {
+  test('events emitted right after connect follow the snapshot once the socket connects', () => {
     startLifecycleV2Session('s-1', { now: clock() })
     publishLifecycleV2({ type: 'session_started', cwd: '/repo' })
     const sockets: FakeSocket[] = []
@@ -165,11 +162,14 @@ describe('opt-in v2 socket transport', () => {
       },
     })
     transport.connect('s-1')
-    // No socket emit('connect'): the transport must already be subscribed.
+    // The transport is already subscribed, but writes stay queued until the
+    // asynchronous socket connect callback fires.
     publishLifecycleV2({ type: 'session_ready' })
     publishLifecycleV2({ type: 'released_session' })
 
     const socket = sockets[0]!
+    expect(socket.written).toEqual([])
+    socket.emit('connect')
     const lines = socket.parsed()
     expect(lines.map((line) => line.type)).toEqual([
       'lifecycle_hello',
