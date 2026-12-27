@@ -162,12 +162,16 @@ function isTurnBlockKind(value: unknown): value is V2TurnBlockKind {
 
 function isTurnOutcome(value: unknown): value is V2TurnOutcome {
   return (
-    typeof value === 'string' && (V2_TURN_OUTCOMES as readonly string[]).includes(value)
+    typeof value === 'string' &&
+    (V2_TURN_OUTCOMES as readonly string[]).includes(value)
   )
 }
 
 function isV2State(value: unknown): value is V2State {
-  return typeof value === 'string' && (V2_STATES as readonly string[]).includes(value)
+  return (
+    typeof value === 'string' &&
+    (V2_STATES as readonly string[]).includes(value)
+  )
 }
 
 /**
@@ -176,13 +180,22 @@ function isV2State(value: unknown): value is V2State {
  * the payload fields and enum values match the event type.
  */
 export function isLifecycleV2Event(value: unknown): value is LifecycleV2Event {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+  if (typeof value !== 'object' || value === null || Array.isArray(value))
+    return false
   const event = value as Record<string, unknown>
   if (event.schema_version !== LIFECYCLE_SCHEMA_VERSION) return false
-  if (typeof event.seq !== 'number' || !Number.isSafeInteger(event.seq) || event.seq < 1) {
+  if (
+    typeof event.seq !== 'number' ||
+    !Number.isSafeInteger(event.seq) ||
+    event.seq < 1
+  ) {
     return false
   }
-  if (typeof event.ts !== 'number' || !Number.isFinite(event.ts) || event.ts < 0) {
+  if (
+    typeof event.ts !== 'number' ||
+    !Number.isFinite(event.ts) ||
+    event.ts < 0
+  ) {
     return false
   }
   if (!isNonEmptyString(event.sessionId)) return false
@@ -224,10 +237,10 @@ export interface LifecycleV2Projection {
   sessionEnded: boolean
   /** Accepted turns that have not completed yet, in acceptance order. */
   openTurnIds: string[]
-  /** Turn currently blocked on the user, if any. */
-  blockedTurnId: string | null
-  	/** Accepted turns waiting in the queue, not started yet. */
-	queuedTurnIds: string[]
+  /** Turns currently blocked on the user (a set, in block order). */
+  blockedTurnIds: string[]
+  /** Accepted turns waiting in the queue, not started yet. */
+  queuedTurnIds: string[]
   /** Admission/session blocker currently active, if any. */
   admissionBlocker: string | null
 }
@@ -238,21 +251,27 @@ export function initialLifecycleV2Projection(): LifecycleV2Projection {
     sessionId: null,
     ready: false,
     sessionEnded: false,
-    		openTurnIds: [],
-		blockedTurnId: null,
-		queuedTurnIds: [],
-		admissionBlocker: null,
+    openTurnIds: [],
+    blockedTurnIds: [],
+    queuedTurnIds: [],
+    admissionBlocker: null,
   }
 }
 
 function deriveV2State(projection: LifecycleV2Projection): V2State | null {
   if (!projection.ready) return null
-  if (projection.admissionBlocker !== null || projection.blockedTurnId !== null) {
+  if (
+    projection.admissionBlocker !== null ||
+    projection.blockedTurnIds.length > 0
+  ) {
     return 'blocked'
   }
-  	if (projection.openTurnIds.length > 0 || projection.queuedTurnIds.length > 0) {
-		return 'working'
-	}
+  if (
+    projection.openTurnIds.length > 0 ||
+    projection.queuedTurnIds.length > 0
+  ) {
+    return 'working'
+  }
   return 'idle'
 }
 
@@ -266,11 +285,12 @@ export function applyLifecycleV2Event(
   projection: LifecycleV2Projection,
   event: LifecycleV2Event,
 ): { projection: LifecycleV2Projection; state: V2State | null } {
-  	const next: LifecycleV2Projection = {
-		...projection,
-		openTurnIds: [...projection.openTurnIds],
-		queuedTurnIds: [...projection.queuedTurnIds],
-	}
+  const next: LifecycleV2Projection = {
+    ...projection,
+    openTurnIds: [...projection.openTurnIds],
+    blockedTurnIds: [...projection.blockedTurnIds],
+    queuedTurnIds: [...projection.queuedTurnIds],
+  }
   if (next.sessionId === null) next.sessionId = event.sessionId
 
   switch (event.type) {
@@ -281,38 +301,51 @@ export function applyLifecycleV2Event(
       next.ready = true
       next.admissionBlocker = null
       break
-    		case 'session_ended':
-			next.sessionEnded = true
-			next.openTurnIds = []
-			next.blockedTurnId = null
-			next.queuedTurnIds = []
-			next.admissionBlocker = null
-			break
-		case 'prompt_queued':
-			next.admissionBlocker = null
-			if (!next.queuedTurnIds.includes(event.turnId)) next.queuedTurnIds.push(event.turnId)
-			break
-		case 'prompt_accepted':
-			next.admissionBlocker = null
-			if (!next.openTurnIds.includes(event.turnId)) next.openTurnIds.push(event.turnId)
-			break
-		case 'turn_started':
-			next.admissionBlocker = null
-			next.queuedTurnIds = next.queuedTurnIds.filter((id) => id !== event.turnId)
-			if (!next.openTurnIds.includes(event.turnId)) next.openTurnIds.push(event.turnId)
-			break
-		case 'turn_blocked':
-			next.blockedTurnId = event.turnId
-			break
-		case 'turn_resumed':
-			next.admissionBlocker = null
-			if (next.blockedTurnId === event.turnId) next.blockedTurnId = null
-			break
-		case 'turn_completed':
-			next.openTurnIds = next.openTurnIds.filter((id) => id !== event.turnId)
-			next.queuedTurnIds = next.queuedTurnIds.filter((id) => id !== event.turnId)
-			if (next.blockedTurnId === event.turnId) next.blockedTurnId = null
-			break
+    case 'session_ended':
+      next.sessionEnded = true
+      next.openTurnIds = []
+      next.blockedTurnIds = []
+      next.queuedTurnIds = []
+      next.admissionBlocker = null
+      break
+    case 'prompt_queued':
+      next.admissionBlocker = null
+      if (!next.queuedTurnIds.includes(event.turnId))
+        next.queuedTurnIds.push(event.turnId)
+      break
+    case 'prompt_accepted':
+      next.admissionBlocker = null
+      if (!next.openTurnIds.includes(event.turnId))
+        next.openTurnIds.push(event.turnId)
+      break
+    case 'turn_started':
+      next.admissionBlocker = null
+      next.queuedTurnIds = next.queuedTurnIds.filter(
+        (id) => id !== event.turnId,
+      )
+      if (!next.openTurnIds.includes(event.turnId))
+        next.openTurnIds.push(event.turnId)
+      break
+    case 'turn_blocked':
+      if (!next.blockedTurnIds.includes(event.turnId)) {
+        next.blockedTurnIds.push(event.turnId)
+      }
+      break
+    case 'turn_resumed':
+      next.admissionBlocker = null
+      next.blockedTurnIds = next.blockedTurnIds.filter(
+        (id) => id !== event.turnId,
+      )
+      break
+    case 'turn_completed':
+      next.openTurnIds = next.openTurnIds.filter((id) => id !== event.turnId)
+      next.queuedTurnIds = next.queuedTurnIds.filter(
+        (id) => id !== event.turnId,
+      )
+      next.blockedTurnIds = next.blockedTurnIds.filter(
+        (id) => id !== event.turnId,
+      )
+      break
     case 'released_session':
     case 'hours_paywall':
     case 'admission_error':
@@ -364,23 +397,29 @@ export interface LifecycleV2Validation {
  * Checks the stream invariants on a full v2 event list:
  * - every event passes isLifecycleV2Event;
  * - seq starts at 1 and increases by exactly 1;
- * - all events share one sessionId, session_started is first, session_ended last;
- * - each turnId is accepted at most once, started at most once, blocked only
- *   after it started, resumed only after a block, and completed exactly once
- *   with a valid outcome; no event follows a turn's completion;
+ * - all events share one sessionId, session_started is first and appears once,
+ *   session_ready precedes the first prompt_accepted, session_ended is last;
+ * - each turnId is accepted at most once, queued at most once before it starts,
+ *   started at most once, blocked only after it started, resumed only after a
+ *   block, and completed exactly once with a valid outcome; no event follows a
+ *   turn's completion;
  * - state_changed entries are reducer-emitted: one must follow each fact that
  *   changes the projection, its state must match the projection, and no other
  *   state_changed is allowed.
  */
-export function validateLifecycleV2Stream(events: unknown[]): LifecycleV2Validation {
+export function validateLifecycleV2Stream(
+  events: unknown[],
+): LifecycleV2Validation {
   const errors: string[] = []
   let projection = initialLifecycleV2Projection()
   const accepted = new Set<string>()
+  const queued = new Set<string>()
   const started = new Set<string>()
   const completed = new Set<string>()
   const blocked = new Set<string>()
   let lastSeq = 0
   let sessionId: string | null = null
+  let readySeen = false
   let ended = false
   let pendingStateChange: V2State | null = null
 
@@ -398,13 +437,18 @@ export function validateLifecycleV2Stream(events: unknown[]): LifecycleV2Validat
     lastSeq = event.seq
     if (sessionId === null) sessionId = event.sessionId
     else if (event.sessionId !== sessionId) {
-      errors.push(`${where}: sessionId ${event.sessionId} differs from ${sessionId}`)
+      errors.push(
+        `${where}: sessionId ${event.sessionId} differs from ${sessionId}`,
+      )
     }
     if (ended) {
       errors.push(`${where}: event after session_ended`)
     }
     if (index === 0 && event.type !== 'session_started') {
       errors.push(`${where}: first event must be session_started`)
+    }
+    if (index > 0 && event.type === 'session_started') {
+      errors.push(`${where}: session_started is allowed only as event[0]`)
     }
 
     if (pendingStateChange !== null) {
@@ -434,7 +478,13 @@ export function validateLifecycleV2Stream(events: unknown[]): LifecycleV2Validat
     projection = applied.projection
 
     switch (event.type) {
+      case 'session_ready':
+        readySeen = true
+        break
       case 'prompt_accepted':
+        if (!readySeen) {
+          errors.push(`${where}: prompt_accepted before session_ready`)
+        }
         if (accepted.has(event.turnId)) {
           errors.push(`${where}: duplicate prompt_accepted for ${event.turnId}`)
         }
@@ -442,33 +492,51 @@ export function validateLifecycleV2Stream(events: unknown[]): LifecycleV2Validat
         break
       case 'turn_started':
         if (!accepted.has(event.turnId)) {
-          errors.push(`${where}: turn_started without prompt_accepted for ${event.turnId}`)
+          errors.push(
+            `${where}: turn_started without prompt_accepted for ${event.turnId}`,
+          )
         }
         if (started.has(event.turnId)) {
           errors.push(`${where}: duplicate turn_started for ${event.turnId}`)
         }
-        		if (completed.has(event.turnId)) {
-			errors.push(`${where}: turn_started after turn_completed for ${event.turnId}`)
-		}
-		started.add(event.turnId)
-		break
-	case 'prompt_queued':
-		if (!accepted.has(event.turnId)) {
-			errors.push(`${where}: prompt_queued without prompt_accepted for ${event.turnId}`)
-		}
-		if (started.has(event.turnId)) {
-			errors.push(`${where}: prompt_queued after turn_started for ${event.turnId}`)
-		}
-		if (completed.has(event.turnId)) {
-			errors.push(`${where}: prompt_queued after turn_completed for ${event.turnId}`)
-		}
-		break
-	case 'turn_blocked':
-        if (!started.has(event.turnId)) {
-          errors.push(`${where}: turn_blocked before turn_started for ${event.turnId}`)
+        if (completed.has(event.turnId)) {
+          errors.push(
+            `${where}: turn_started after turn_completed for ${event.turnId}`,
+          )
+        }
+        started.add(event.turnId)
+        break
+      case 'prompt_queued':
+        if (!accepted.has(event.turnId)) {
+          errors.push(
+            `${where}: prompt_queued without prompt_accepted for ${event.turnId}`,
+          )
+        }
+        if (queued.has(event.turnId)) {
+          errors.push(`${where}: duplicate prompt_queued for ${event.turnId}`)
+        }
+        if (started.has(event.turnId)) {
+          errors.push(
+            `${where}: prompt_queued after turn_started for ${event.turnId}`,
+          )
         }
         if (completed.has(event.turnId)) {
-          errors.push(`${where}: turn_blocked after turn_completed for ${event.turnId}`)
+          errors.push(
+            `${where}: prompt_queued after turn_completed for ${event.turnId}`,
+          )
+        }
+        queued.add(event.turnId)
+        break
+      case 'turn_blocked':
+        if (!started.has(event.turnId)) {
+          errors.push(
+            `${where}: turn_blocked before turn_started for ${event.turnId}`,
+          )
+        }
+        if (completed.has(event.turnId)) {
+          errors.push(
+            `${where}: turn_blocked after turn_completed for ${event.turnId}`,
+          )
         }
         if (blocked.has(event.turnId)) {
           errors.push(`${where}: duplicate turn_blocked for ${event.turnId}`)
@@ -477,28 +545,36 @@ export function validateLifecycleV2Stream(events: unknown[]): LifecycleV2Validat
         break
       case 'turn_resumed':
         if (!blocked.has(event.turnId)) {
-          errors.push(`${where}: turn_resumed without turn_blocked for ${event.turnId}`)
+          errors.push(
+            `${where}: turn_resumed without turn_blocked for ${event.turnId}`,
+          )
         }
         blocked.delete(event.turnId)
         break
       case 'turn_completed':
         if (!accepted.has(event.turnId)) {
-          errors.push(`${where}: turn_completed without prompt_accepted for ${event.turnId}`)
+          errors.push(
+            `${where}: turn_completed without prompt_accepted for ${event.turnId}`,
+          )
         }
         if (!started.has(event.turnId)) {
-          errors.push(`${where}: turn_completed before turn_started for ${event.turnId}`)
+          errors.push(
+            `${where}: turn_completed before turn_started for ${event.turnId}`,
+          )
         }
         if (completed.has(event.turnId)) {
           errors.push(`${where}: duplicate turn_completed for ${event.turnId}`)
         }
-        		if (blocked.has(event.turnId)) {
-			if (event.outcome === 'done') {
-				errors.push(`${where}: turn_completed done while blocked for ${event.turnId}`)
-			}
-			blocked.delete(event.turnId)
-		}
-		completed.add(event.turnId)
-		break
+        if (blocked.has(event.turnId)) {
+          if (event.outcome === 'done') {
+            errors.push(
+              `${where}: turn_completed done while blocked for ${event.turnId}`,
+            )
+          }
+          blocked.delete(event.turnId)
+        }
+        completed.add(event.turnId)
+        break
       default:
         break
     }

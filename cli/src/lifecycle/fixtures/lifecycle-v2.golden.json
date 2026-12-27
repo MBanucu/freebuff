@@ -11,11 +11,7 @@
     "turn_completed done is not emitted while a turn is blocked",
     "state_changed is reducer-emitted and matches the projection"
   ],
-  "state_precedence": [
-    "blocked",
-    "working",
-    "idle"
-  ],
+  "state_precedence": ["blocked", "working", "idle"],
   "sequences": {
     "queueing": {
       "description": "Two prompts accepted; the second waits in the queue. State stays working while the queue drains, then returns to idle.",

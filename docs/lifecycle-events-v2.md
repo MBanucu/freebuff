@@ -26,32 +26,32 @@ This supersedes that decision for v2:
 
 Every v2 event is one JSON object with these common fields:
 
-| Field | Type | Meaning |
-| --- | --- | --- |
-| `schema_version` | `2` | Contract version; always `2` on a v2 stream. |
-| `seq` | number | Starts at 1, increases by exactly 1 per emitted event. |
-| `ts` | number | Unix epoch timestamp in milliseconds. |
-| `sessionId` | string | Non-empty session (conversation) id. Required on every event. |
+| Field            | Type   | Meaning                                                       |
+| ---------------- | ------ | ------------------------------------------------------------- |
+| `schema_version` | `2`    | Contract version; always `2` on a v2 stream.                  |
+| `seq`            | number | Starts at 1, increases by exactly 1 per emitted event.        |
+| `ts`             | number | Unix epoch timestamp in milliseconds.                         |
+| `sessionId`      | string | Non-empty session (conversation) id. Required on every event. |
 
 A stream carries exactly one `sessionId`. A new session is a new stream.
 
 ## Facts
 
-| Event | Extra payload | Emitted when |
-| --- | --- | --- |
-| `session_started` | `cwd`, optional `model` | The CLI session begins. First event. |
-| `session_ready` | — | The session can accept prompts. |
-| `session_ended` | optional `reason` | The session ends. Last event. |
-| `prompt_accepted` | `turnId` | A submitted prompt is accepted and gets a turn id. |
-| `prompt_queued` | `turnId` | An accepted prompt waits in the queue behind another turn. |
-| `turn_started` | `turnId` | The agent starts processing the prompt. |
-| `turn_blocked` | `turnId`, `kind`: `question` \| `permission` \| `auth` | The started turn waits for the user. |
-| `turn_resumed` | `turnId` | The blocked turn continues. |
-| `turn_completed` | `turnId`, `outcome`: `done` \| `error` \| `cancelled` | The turn ends, exactly once per `turnId`. |
-| `released_session` | — | Released-session modal is shown. |
-| `hours_paywall` | — | Hours paywall is shown. |
-| `admission_error` | — | Admission failed and needs a model choice. |
-| `session_expired_error` | — | Session-expired error panel is shown. |
+| Event                   | Extra payload                                          | Emitted when                                               |
+| ----------------------- | ------------------------------------------------------ | ---------------------------------------------------------- |
+| `session_started`       | `cwd`, optional `model`                                | The CLI session begins. First event.                       |
+| `session_ready`         | —                                                      | The session can accept prompts.                            |
+| `session_ended`         | optional `reason`                                      | The session ends. Last event.                              |
+| `prompt_accepted`       | `turnId`                                               | A submitted prompt is accepted and gets a turn id.         |
+| `prompt_queued`         | `turnId`                                               | An accepted prompt waits in the queue behind another turn. |
+| `turn_started`          | `turnId`                                               | The agent starts processing the prompt.                    |
+| `turn_blocked`          | `turnId`, `kind`: `question` \| `permission` \| `auth` | The started turn waits for the user.                       |
+| `turn_resumed`          | `turnId`                                               | The blocked turn continues.                                |
+| `turn_completed`        | `turnId`, `outcome`: `done` \| `error` \| `cancelled`  | The turn ends, exactly once per `turnId`.                  |
+| `released_session`      | —                                                      | Released-session modal is shown.                           |
+| `hours_paywall`         | —                                                      | Hours paywall is shown.                                    |
+| `admission_error`       | —                                                      | Admission failed and needs a model choice.                 |
+| `session_expired_error` | —                                                      | Session-expired error panel is shown.                      |
 
 `state_changed` is not a fact. Its payload is `state`: `idle` \| `working` \|
 `blocked`.
@@ -67,8 +67,10 @@ Rules:
    emitted yet.
 2. Precedence: `blocked` > `working` > `idle`.
 3. `blocked`: an active admission blocker (`released_session`,
-   `hours_paywall`, `admission_error`, `session_expired_error`) or a blocked
-   turn (`turn_blocked` not yet resumed or completed).
+   `hours_paywall`, `admission_error`, `session_expired_error`) or at least one
+   blocked turn (`turn_blocked` not yet resumed or completed). The projection
+   tracks a set of blocked turn ids: when two turns are blocked, resuming one
+   keeps the state `blocked` until every blocked turn resumes or completes.
 4. `working`: at least one accepted turn is open (`prompt_accepted` not yet
    completed), or a prompt is queued.
 5. `idle`: otherwise, after `session_ready`.
@@ -86,12 +88,13 @@ stream and with the next `seq`. No other `state_changed` is emitted.
 
 1. `seq` starts at 1 and increases by exactly 1; consumers order by `seq`, not
    `ts`.
-2. `session_started` is first; `session_ended` is last; no event follows it.
+2. `session_started` is event 1 and appears exactly once; `session_ended` is
+   last; no event follows it.
 3. `session_ready` precedes the first `prompt_accepted`.
 4. For one `turnId`: `prompt_accepted` once, then `turn_started` once, then
    zero or more `turn_blocked` / `turn_resumed` pairs, then `turn_completed`
-   once. `prompt_queued` can appear after `prompt_accepted` and before
-   `turn_started`.
+   once. `prompt_queued` can appear once after `prompt_accepted` and before
+   `turn_started`; a duplicate `prompt_queued` for the same turn is invalid.
 5. `turn_completed` appears exactly once per accepted `turnId`.
 6. A blocked turn cannot complete with `done`; it must complete with `error`
    or `cancelled` if it ends while blocked.

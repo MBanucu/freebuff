@@ -23,7 +23,7 @@ interface GoldenSequence {
     schema_version: 2
     seq: number
     sessionId: string
-    state: string | null
+    state: 'idle' | 'working' | 'blocked' | null
   }
 }
 
@@ -36,7 +36,11 @@ interface GoldenFixture {
   sequences: Record<string, GoldenSequence>
 }
 
-const fixturePath = join(import.meta.dir, 'fixtures', 'lifecycle-v2.golden.json')
+const fixturePath = join(
+  import.meta.dir,
+  'fixtures',
+  'lifecycle-v2.golden.json',
+)
 const fixture = JSON.parse(readFileSync(fixturePath, 'utf8')) as GoldenFixture
 
 const expectedSequences = [
@@ -67,7 +71,8 @@ describe('v2 golden fixture', () => {
     expect(fixture.fixture_revision).toBeGreaterThanOrEqual(1)
     const { checksum, ...body } = fixture
     const expected =
-      'sha256:' + createHash('sha256').update(JSON.stringify(body)).digest('hex')
+      'sha256:' +
+      createHash('sha256').update(JSON.stringify(body)).digest('hex')
     expect(checksum).toBe(expected)
   })
 
@@ -87,18 +92,23 @@ describe('v2 golden fixture', () => {
     expect(validation.ok).toBe(true)
   })
 
-  test.each(expectedSequences)('%s replays to its expected projection', (name) => {
-    const sequence = fixture.sequences[name]
-    expect(sequence).toBeDefined()
-    if (!sequence) return
-    for (const event of sequence.events) {
-      expect(isLifecycleV2Event(event)).toBe(true)
-    }
-    const projection = reduceLifecycleV2(sequence.events)
-    expect(projection.state ?? 'null').toBe(sequence.expected_final_state)
-    const lastSeq = sequence.events[sequence.events.length - 1]?.seq ?? 0
-    expect(lifecycleV2Snapshot(projection, lastSeq)).toEqual(sequence.final_snapshot)
-  })
+  test.each(expectedSequences)(
+    '%s replays to its expected projection',
+    (name) => {
+      const sequence = fixture.sequences[name]
+      expect(sequence).toBeDefined()
+      if (!sequence) return
+      for (const event of sequence.events) {
+        expect(isLifecycleV2Event(event)).toBe(true)
+      }
+      const projection = reduceLifecycleV2(sequence.events)
+      expect(projection.state ?? 'null').toBe(sequence.expected_final_state)
+      const lastSeq = sequence.events[sequence.events.length - 1]?.seq ?? 0
+      expect(lifecycleV2Snapshot(projection, lastSeq)).toEqual(
+        sequence.final_snapshot,
+      )
+    },
+  )
 
   test('a snapshot resumes from seq + 1 without a gap', () => {
     const sequence = fixture.sequences.queueing
@@ -139,9 +149,15 @@ describe('isLifecycleV2Event', () => {
     ],
     ['schema_version 1', { ...base, schema_version: 1, type: 'session_ready' }],
     ['empty sessionId', { ...base, sessionId: '', type: 'session_ready' }],
-    ['missing sessionId', { schema_version: 2, seq: 1, ts: 1, type: 'session_ready' }],
+    [
+      'missing sessionId',
+      { schema_version: 2, seq: 1, ts: 1, type: 'session_ready' },
+    ],
     ['unknown type', { ...base, type: 'turn_finished', turnId: 't-1' }],
-    ['invalid kind', { ...base, type: 'turn_blocked', turnId: 't-1', kind: 'other' }],
+    [
+      'invalid kind',
+      { ...base, type: 'turn_blocked', turnId: 't-1', kind: 'other' },
+    ],
     [
       'invalid outcome',
       { ...base, type: 'turn_completed', turnId: 't-1', outcome: 'timeout' },
@@ -165,7 +181,9 @@ describe('validateLifecycleV2Stream', () => {
   test('rejects a duplicate turn_completed', () => {
     const events = cloneEvents(valid)
     const completed = events.find((event) => event.type === 'turn_completed')
-    const stateIdle = events.find((event) => event.type === 'state_changed' && event.state === 'idle')
+    const stateIdle = events.find(
+      (event) => event.type === 'state_changed' && event.state === 'idle',
+    )
     if (!completed) throw new Error('fixture lacks turn_completed')
     const duplicate = {
       ...completed,
@@ -180,7 +198,8 @@ describe('validateLifecycleV2Stream', () => {
     const working = events.find(
       (event) => event.type === 'state_changed' && event.state === 'working',
     )
-    if (!working || working.type !== 'state_changed') throw new Error('fixture lacks working')
+    if (!working || working.type !== 'state_changed')
+      throw new Error('fixture lacks working')
     working.state = 'blocked'
     expect(validateLifecycleV2Stream(events).ok).toBe(false)
   })
@@ -198,9 +217,269 @@ describe('validateLifecycleV2Stream', () => {
   test('rejects an event after session_ended', () => {
     const events = cloneEvents(valid)
     const ended = events[events.length - 1]
-    if (!ended || ended.type !== 'session_ended') throw new Error('fixture must end with session_ended')
+    if (!ended || ended.type !== 'session_ended')
+      throw new Error('fixture must end with session_ended')
     events.push({ ...ended, seq: ended.seq + 1 })
     expect(validateLifecycleV2Stream(events).ok).toBe(false)
+  })
+
+  test('rejects prompt_accepted before session_ready', () => {
+    const id = 's-1'
+    const events: LifecycleV2Event[] = [
+      {
+        schema_version: 2,
+        seq: 1,
+        ts: 1,
+        sessionId: id,
+        type: 'session_started',
+        cwd: '/repo',
+      },
+      {
+        schema_version: 2,
+        seq: 2,
+        ts: 2,
+        sessionId: id,
+        type: 'prompt_accepted',
+        turnId: 't-1',
+      },
+      {
+        schema_version: 2,
+        seq: 3,
+        ts: 3,
+        sessionId: id,
+        type: 'state_changed',
+        state: 'working',
+      },
+      {
+        schema_version: 2,
+        seq: 4,
+        ts: 4,
+        sessionId: id,
+        type: 'turn_started',
+        turnId: 't-1',
+      },
+      {
+        schema_version: 2,
+        seq: 5,
+        ts: 5,
+        sessionId: id,
+        type: 'turn_completed',
+        turnId: 't-1',
+        outcome: 'done',
+      },
+      {
+        schema_version: 2,
+        seq: 6,
+        ts: 6,
+        sessionId: id,
+        type: 'state_changed',
+        state: 'idle',
+      },
+      {
+        schema_version: 2,
+        seq: 7,
+        ts: 7,
+        sessionId: id,
+        type: 'session_ready',
+      },
+    ]
+    const validation = validateLifecycleV2Stream(events)
+    expect(validation.ok).toBe(false)
+  })
+
+  test('rejects a second session_started', () => {
+    const events = cloneEvents(valid)
+    const started = events[0]
+    if (!started || started.type !== 'session_started') {
+      throw new Error('fixture must start with session_started')
+    }
+    events.splice(events.length - 1, 0, {
+      ...started,
+      seq: events[events.length - 1]!.seq + 1,
+    })
+    events.forEach((event, index) => {
+      event.seq = index + 1
+    })
+    expect(validateLifecycleV2Stream(events).ok).toBe(false)
+  })
+
+  test('rejects duplicate prompt_queued for one turn', () => {
+    const events = cloneEvents(fixture.sequences.queueing?.events ?? [])
+    const queuedIndex = events.findIndex(
+      (event) => event.type === 'prompt_queued',
+    )
+    if (queuedIndex < 0) throw new Error('fixture lacks prompt_queued')
+    const queued = events[queuedIndex]
+    if (!queued) throw new Error('fixture lacks prompt_queued')
+    events.splice(queuedIndex + 1, 0, { ...queued })
+    events.forEach((event, index) => {
+      event.seq = index + 1
+    })
+    expect(validateLifecycleV2Stream(events).ok).toBe(false)
+  })
+
+  test('keeps state blocked while any turn is blocked', () => {
+    const id = 's-1'
+    const events: LifecycleV2Event[] = [
+      {
+        schema_version: 2,
+        seq: 1,
+        ts: 1,
+        sessionId: id,
+        type: 'session_started',
+        cwd: '/repo',
+      },
+      {
+        schema_version: 2,
+        seq: 2,
+        ts: 2,
+        sessionId: id,
+        type: 'session_ready',
+      },
+      {
+        schema_version: 2,
+        seq: 3,
+        ts: 3,
+        sessionId: id,
+        type: 'state_changed',
+        state: 'idle',
+      },
+      {
+        schema_version: 2,
+        seq: 4,
+        ts: 4,
+        sessionId: id,
+        type: 'prompt_accepted',
+        turnId: 't-1',
+      },
+      {
+        schema_version: 2,
+        seq: 5,
+        ts: 5,
+        sessionId: id,
+        type: 'state_changed',
+        state: 'working',
+      },
+      {
+        schema_version: 2,
+        seq: 6,
+        ts: 6,
+        sessionId: id,
+        type: 'turn_started',
+        turnId: 't-1',
+      },
+      {
+        schema_version: 2,
+        seq: 7,
+        ts: 7,
+        sessionId: id,
+        type: 'turn_blocked',
+        turnId: 't-1',
+        kind: 'permission',
+      },
+      {
+        schema_version: 2,
+        seq: 8,
+        ts: 8,
+        sessionId: id,
+        type: 'state_changed',
+        state: 'blocked',
+      },
+      {
+        schema_version: 2,
+        seq: 9,
+        ts: 9,
+        sessionId: id,
+        type: 'prompt_accepted',
+        turnId: 't-2',
+      },
+      {
+        schema_version: 2,
+        seq: 10,
+        ts: 10,
+        sessionId: id,
+        type: 'turn_started',
+        turnId: 't-2',
+      },
+      {
+        schema_version: 2,
+        seq: 11,
+        ts: 11,
+        sessionId: id,
+        type: 'turn_blocked',
+        turnId: 't-2',
+        kind: 'question',
+      },
+      {
+        schema_version: 2,
+        seq: 12,
+        ts: 12,
+        sessionId: id,
+        type: 'turn_resumed',
+        turnId: 't-2',
+      },
+      {
+        schema_version: 2,
+        seq: 13,
+        ts: 13,
+        sessionId: id,
+        type: 'turn_resumed',
+        turnId: 't-1',
+      },
+      {
+        schema_version: 2,
+        seq: 14,
+        ts: 14,
+        sessionId: id,
+        type: 'state_changed',
+        state: 'working',
+      },
+      {
+        schema_version: 2,
+        seq: 15,
+        ts: 15,
+        sessionId: id,
+        type: 'turn_completed',
+        turnId: 't-1',
+        outcome: 'done',
+      },
+      {
+        schema_version: 2,
+        seq: 16,
+        ts: 16,
+        sessionId: id,
+        type: 'turn_completed',
+        turnId: 't-2',
+        outcome: 'done',
+      },
+      {
+        schema_version: 2,
+        seq: 17,
+        ts: 17,
+        sessionId: id,
+        type: 'state_changed',
+        state: 'idle',
+      },
+      {
+        schema_version: 2,
+        seq: 18,
+        ts: 18,
+        sessionId: id,
+        type: 'session_ended',
+        reason: 'user_exit',
+      },
+    ]
+    const validation = validateLifecycleV2Stream(events)
+    expect(validation.errors).toEqual([])
+    expect(validation.ok).toBe(true)
+    // After resuming t-2, t-1 is still blocked, so the projection is blocked.
+    const stillBlocked = reduceLifecycleV2(events.slice(0, 12))
+    expect(stillBlocked.blockedTurnIds).toEqual(['t-1'])
+    expect(stillBlocked.state).toBe('blocked')
+    const bothResumed = reduceLifecycleV2(events.slice(0, 13))
+    expect(bothResumed.blockedTurnIds).toEqual([])
+    expect(bothResumed.state).toBe('working')
+    expect(reduceLifecycleV2(events).state).toBe('idle')
   })
 
   test('allows a blocked turn to complete with cancelled but not done', () => {
