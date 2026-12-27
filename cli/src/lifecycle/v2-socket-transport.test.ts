@@ -87,6 +87,11 @@ describe('opt-in v2 socket transport', () => {
     transport.connect('s-1')
     expect(sockets.length).toBe(1)
     const first = sockets[0]!
+    // Hello and snapshot are sent synchronously at connect(), before the
+    // socket connect callback.
+    const preConnect = first.parsed()
+    expect(preConnect[0]?.type).toBe('lifecycle_hello')
+    expect(preConnect[1]?.type).toBe('lifecycle_snapshot')
     first.emit('connect')
     const firstLines = first.parsed()
     expect(firstLines[0]).toEqual({
@@ -141,10 +146,52 @@ describe('opt-in v2 socket transport', () => {
     expect(second.written.length).toBe(written)
   })
 
+  test('events emitted right after connect follow the snapshot without a connect callback', () => {
+    startLifecycleV2Session('s-1', { now: clock() })
+    publishLifecycleV2({ type: 'session_started', cwd: '/repo' })
+    const sockets: FakeSocket[] = []
+    const transport = createLifecycleV2SocketTransport({
+      socketPath: '/tmp/fake-v2.sock',
+      retryDelayMs: 1,
+      hello: () => ({
+        type: 'lifecycle_hello',
+        version: 1,
+        supported_versions: [1, 2],
+      }),
+      createSocket: () => {
+        const socket = new FakeSocket()
+        sockets.push(socket)
+        return socket
+      },
+    })
+    transport.connect('s-1')
+    // No socket emit('connect'): the transport must already be subscribed.
+    publishLifecycleV2({ type: 'session_ready' })
+    publishLifecycleV2({ type: 'released_session' })
+
+    const socket = sockets[0]!
+    const lines = socket.parsed()
+    expect(lines.map((line) => line.type)).toEqual([
+      'lifecycle_hello',
+      'lifecycle_snapshot',
+      'session_ready',
+      'state_changed',
+      'released_session',
+      'state_changed',
+    ])
+    expect(lines[1]?.seq).toBe(1)
+    expect(lines[1]?.state).toBeNull()
+    expect(lines[2]?.seq).toBe(2)
+    expect(lines[3]?.state).toBe('idle')
+    expect(lines[4]?.seq).toBe(4)
+    expect(lines[5]?.state).toBe('blocked')
+  })
+
   test('a connect after the stream ended does not attach or retry', async () => {
     startLifecycleV2Session('s-1', { now: clock() })
     publishLifecycleV2({ type: 'session_started', cwd: '/repo' })
     publishLifecycleV2({ type: 'session_ready' })
+    expect(endLifecycleV2Session('user_exit')).toBe(true)
     const sockets: FakeSocket[] = []
     const transport = createLifecycleV2SocketTransport({
       socketPath: '/tmp/fake-v2.sock',
@@ -156,11 +203,11 @@ describe('opt-in v2 socket transport', () => {
       },
     })
     transport.connect('s-1')
-    expect(endLifecycleV2Session('user_exit')).toBe(true)
+    expect(sockets.length).toBe(1)
     const socket = sockets[0]!
-    socket.emit('connect')
     expect(socket.written).toEqual([])
     expect(socket.destroyed).toBe(true)
+    socket.emit('connect')
     await new Promise((resolve) => setTimeout(resolve, 5))
     expect(sockets.length).toBe(1)
   })

@@ -129,33 +129,7 @@ export function createLifecycleV2SocketTransport(
 
     current.on('connect', () => {
       if (socket !== current) return
-      // Do not attach to a stream that already ended or switched sessions, and
-      // stop retrying for this session instead of reconnecting to it forever.
-      if (currentLifecycleV2Session()?.sessionId !== targetSessionId) {
-        clearRetry()
-        sessionId = null
-        detach()
-        socket = null
-        try {
-          current.destroy()
-        } catch {}
-        return
-      }
       retryDelayMs = baseDelay
-      try {
-        const connection = connectLifecycleV2Transport(
-          targetSessionId,
-          writeLine,
-          { hello: hello() },
-        )
-        if (socket !== current) {
-          connection.dispose()
-          return
-        }
-        subscription = connection.dispose
-      } catch {
-        fail(current)
-      }
     })
     current.on('error', () => fail(current))
     current.on('close', () => {
@@ -164,6 +138,36 @@ export function createLifecycleV2SocketTransport(
       socket = null
       scheduleRetry()
     })
+
+    // Attach before the socket connect callback. Node net.Socket buffers writes
+    // until the connection opens, so subscribing now lets events published
+    // right after connect() follow the snapshot instead of being missed.
+    // Do not attach to a stream that already ended or switched sessions, and
+    // stop retrying for this session instead of reconnecting to it forever.
+    if (currentLifecycleV2Session()?.sessionId !== targetSessionId) {
+      clearRetry()
+      sessionId = null
+      detach()
+      socket = null
+      try {
+        current.destroy()
+      } catch {}
+      return
+    }
+    try {
+      const connection = connectLifecycleV2Transport(
+        targetSessionId,
+        writeLine,
+        { hello: hello() },
+      )
+      if (socket !== current) {
+        connection.dispose()
+        return
+      }
+      subscription = connection.dispose
+    } catch {
+      fail(current)
+    }
   }
 
   return {
