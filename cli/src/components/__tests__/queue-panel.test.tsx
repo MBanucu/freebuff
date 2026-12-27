@@ -21,6 +21,7 @@ afterEach(() => {
 
 const message = (id: string, content: string): QueuedMessage => ({
   id,
+  turnId: `turn-${id}`,
   content,
   attachments: [],
 })
@@ -337,7 +338,7 @@ describe('QueuePanel', () => {
     // The composer allows an empty prompt when something is attached, so this
     // message starts out with no text — opening it must not read as "emptied".
     const panel = await mountPanel([
-      { id: 'a', content: '', attachments: [{} as never] },
+      { id: 'a', turnId: 'turn-a', content: '', attachments: [{} as never] },
       message('b', 'add parser tests'),
     ])
 

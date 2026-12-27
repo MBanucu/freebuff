@@ -52,6 +52,12 @@ A stream carries exactly one `sessionId`. A new session is a new stream.
 | `hours_paywall`         | —                                                      | Hours paywall is shown.                                    |
 | `admission_error`       | —                                                      | Admission failed and needs a model choice.                 |
 | `session_expired_error` | —                                                      | Session-expired error panel is shown.                      |
+| `admission_dismissed`   | —                                                      | The admission modal is dismissed or resolved.              |
+
+`admission_dismissed` clears the active admission blocker when the modal or
+admission prompt goes away, so the session returns to `idle` (or `working` if
+turns are open) and a later blocker can be reported. It is ignored when no
+admission blocker is active.
 
 `state_changed` is not a fact. Its payload is `state`: `idle` \| `working` \|
 `blocked`.
@@ -115,6 +121,15 @@ stream and with the next `seq`. No other `state_changed` is emitted.
    or `cancelled` if it ends while blocked.
 7. `state_changed` matches the reducer projection at that point.
 
+A successful run that finishes while a question block is still open emits
+`turn_resumed` and then `turn_completed(done)`, so a stale block does not
+change a successful outcome to `error`. The full validator rejects
+`admission_dismissed` unless an admission blocker is active.
+
+The CLI mints `turnId` at prompt acceptance (queue entry, or send entry for a
+direct send) through `lifecycle/turn-id.ts`. It is a dedicated id, separate
+from `aiMessageId` and `runOwnerId`, and requeue preserves it.
+
 `validateLifecycleV2Stream(events)` checks all of the rules above and returns
 `{ ok, errors }`.
 
@@ -139,10 +154,25 @@ the subscription through `authority.subscribeWithSnapshot(listener)`.
 
 ## Compatibility and rollout
 
-- `lifecycle_hello` version 2 advertises the v2 stream. v1 and v2 consumers
-  coexist during rollout.
-- v2 is additive: existing v1 events and socket transport keep working until
-  the emit points, reducer and plugin mapping land.
+- **Default (no opt-in):** the v1 socket transport and its `lifecycle_hello`
+  (`version: 1`, without `supported_versions`) are unchanged. v1 consumers
+  keep working.
+- **Opt-in v2 transport:** set `FREEBUFF_LIFECYCLE_V2=1` together with
+  `FREEBUFF_LIFECYCLE_SOCKET`. The v1 socket sink is disabled for that process,
+  so the socket carries only the v2 stream. Each connection writes
+  `lifecycle_hello` with `version: 1` and `supported_versions: [1, 2]` (plus
+  `context`, `pid`, `cwd`), then `lifecycle_snapshot`, then v2 events from
+  `snapshot.seq + 1`. A reconnect repeats hello and a fresh snapshot.
+- Do not enable the opt-in against a consumer that only accepts v1; enable it
+  when the v2-capable plugin is deployed.
+- Model changes are v1-only metadata re-reports. They are not carried over the
+  v2 opt-in stream: `session_started` appears once with the model known at
+  session start, and a later model switch does not emit another v2 fact.
+- Turn-blocker coverage is partial: only `question` is emitted today (from the
+  ask-user bridge). The CLI has no truthful permission/tool-approval or
+  login/auth prompt surface during a started turn, so `permission` and `auth`
+  stay valid contract enum values and the emit-point helpers accept them, but
+  core does not emit them yet.
 - Consumers accept v1 (old core) and v2, ignore unknown event types, and only
   enable turn and granular handling on v2.
 - Adapters map facts to their own model; they never reconstruct turn events
@@ -151,7 +181,7 @@ the subscription through `authority.subscribeWithSnapshot(listener)`.
 ## Golden fixtures
 
 `cli/src/lifecycle/fixtures/lifecycle-v2.golden.json` is the versioned fixture
-file (`schema_version: 2`, `fixture_revision: 2`, `checksum: "sha256:..."`).
+file (`schema_version: 2`, `fixture_revision: 3`, `checksum: "sha256:..."`).
 It contains these sequences with full v2 events, `expected_final_state` and
 `final_snapshot`:
 
@@ -160,6 +190,7 @@ It contains these sequences with full v2 events, `expected_final_state` and
 - `modal_block`
 - `release`
 - `retry`
+- `admission_dismiss`
 - `cancellation`
 - `cancellation_while_blocked`
 - `queued_cancel`

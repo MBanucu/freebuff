@@ -35,6 +35,7 @@ export type LifecycleV2Draft =
   | { type: 'hours_paywall' }
   | { type: 'admission_error' }
   | { type: 'session_expired_error' }
+  | { type: 'admission_dismissed' }
 
 export type LifecycleV2Listener = (event: LifecycleV2Event) => void
 
@@ -57,6 +58,7 @@ export interface LifecycleV2Authority {
    */
   subscribeWithSnapshot(listener: LifecycleV2Listener): LifecycleV2Snapshot
   snapshot(): LifecycleV2Snapshot
+  hasStarted(): boolean
   isEnded(): boolean
 }
 
@@ -220,6 +222,11 @@ export function createLifecycleV2Authority(
         queued.delete(draft.turnId)
         emit(draft)
         return true
+      case 'admission_dismissed':
+        if (!projection.ready || projection.admissionBlocker === null)
+          return false
+        emit(draft)
+        return true
       default:
         if (ADMISSION_BLOCKERS.has(draft.type)) {
           // A blocker before session_ready would reach no projected state.
@@ -246,6 +253,9 @@ export function createLifecycleV2Authority(
     },
     snapshot() {
       return lifecycleV2Snapshot(projection, seq)
+    },
+    hasStarted() {
+      return projection.sessionId !== null
     },
     isEnded() {
       return ended

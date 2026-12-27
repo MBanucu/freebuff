@@ -9,6 +9,8 @@ import {
 import { useFreebuffSessionStore } from '../state/freebuff-session-store'
 import { emit } from './emitter'
 import type { LifecycleState, SessionStartedEvent } from './events'
+import { createSessionFactsWire, type SessionFactsWire } from './session-facts'
+import { createLifecycleV2SocketTransport } from './v2-socket-transport'
 
 export interface LifecycleWireOpts {
   cwd: () => string
@@ -108,13 +110,14 @@ export function buildSessionStartedEvent(
 
 /**
  * Minimal, consumer-neutral lifecycle wiring derived only from observable
- * store state (chat store + free-session store). It does not touch the
- * message queue internals and adds no pre-renderer signal handlers.
+ * store state (chat store + free-session store) plus the v2 session facts
+ * published here. It does not touch the message queue internals and adds no
+ * pre-renderer signal handlers.
  *
- * Parity gaps (honest, not emitted here): prompt_accepted, turn_started,
- * turn_blocked, turn_resumed, and turn_completed. Their turn ids live in
- * the send/queue layer, which this wiring must not touch, and no truthful
- * turn id can be derived from store state alone.
+ * The v2 session authority is started per chat session and receives
+ * session_started, session_ready and session_ended; prompt and turn facts
+ * come from the queue/send/ask-user emit points. v1 events stay additive for
+ * the deployed consumer.
  */
 export function useLifecycleWire(opts: LifecycleWireOpts): void {
   const optsRef = useRef(opts)
@@ -129,12 +132,29 @@ export function useLifecycleWire(opts: LifecycleWireOpts): void {
   const prevSessionStatus = useRef<string | undefined>(undefined)
   const readyEmittedFor = useRef<string | undefined>(undefined)
   const prevCoarseState = useRef<LifecycleState | undefined>(undefined)
+  const sessionFactsRef = useRef<SessionFactsWire | null>(null)
+  if (!sessionFactsRef.current) {
+    const socketPath = process.env.FREEBUFF_LIFECYCLE_SOCKET
+    const v2Transport =
+      process.env.FREEBUFF_LIFECYCLE_V2 === '1' && socketPath
+        ? createLifecycleV2SocketTransport({ socketPath })
+        : undefined
+    sessionFactsRef.current = createSessionFactsWire({ transport: v2Transport })
+  }
 
   const observe = () => {
     const chat = useChatStore.getState()
     const sessionId = sessionIdRef.current ?? undefined
     const model = getSelectedFreebuffModel()
     const status = useFreebuffSessionStore.getState().session?.status
+
+    sessionFactsRef.current!.observe({
+      sessionId,
+      status,
+      chatSurfaceActive: optsRef.current.chatSurfaceActive(),
+      cwd: optsRef.current.cwd(),
+      model,
+    })
 
     if (sessionId && startedSessionId.current !== sessionId) {
       startedSessionId.current = sessionId
@@ -229,6 +249,7 @@ export function useLifecycleWire(opts: LifecycleWireOpts): void {
           reason: 'unmount',
         })
       }
+      sessionFactsRef.current!.end()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])

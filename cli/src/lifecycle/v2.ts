@@ -23,6 +23,7 @@ export const V2_EVENT_TYPES = [
   'hours_paywall',
   'admission_error',
   'session_expired_error',
+  'admission_dismissed',
   'state_changed',
 ] as const
 
@@ -117,6 +118,10 @@ export type V2SessionExpiredErrorEvent = LifecycleV2Envelope & {
   type: 'session_expired_error'
 }
 
+export type V2AdmissionDismissedEvent = LifecycleV2Envelope & {
+  type: 'admission_dismissed'
+}
+
 /** Coarse display projection; emitted by core's reducer on the same stream. */
 export type V2StateChangedEvent = LifecycleV2Envelope & {
   type: 'state_changed'
@@ -137,6 +142,7 @@ export type LifecycleV2Event =
   | V2HoursPaywallEvent
   | V2AdmissionErrorEvent
   | V2SessionExpiredErrorEvent
+  | V2AdmissionDismissedEvent
   | V2StateChangedEvent
 
 /** Snapshot sent to a late or reconnecting subscriber. */
@@ -210,6 +216,7 @@ export function isLifecycleV2Event(value: unknown): value is LifecycleV2Event {
     case 'hours_paywall':
     case 'admission_error':
     case 'session_expired_error':
+    case 'admission_dismissed':
       return true
     case 'session_ended':
       return event.reason === undefined || typeof event.reason === 'string'
@@ -352,6 +359,9 @@ export function applyLifecycleV2Event(
     case 'session_expired_error':
       next.admissionBlocker = event.type
       break
+    case 'admission_dismissed':
+      next.admissionBlocker = null
+      break
     case 'state_changed':
       break
   }
@@ -475,10 +485,18 @@ export function validateLifecycleV2Stream(
     }
 
     const previousState = projection.state
+    const previousAdmissionBlocker = projection.admissionBlocker
     const applied = applyLifecycleV2Event(projection, event)
     projection = applied.projection
 
     switch (event.type) {
+      case 'admission_dismissed':
+        if (previousAdmissionBlocker === null) {
+          errors.push(
+            `${where}: admission_dismissed without an active admission blocker`,
+          )
+        }
+        break
       case 'session_ready':
         readySeen = true
         break

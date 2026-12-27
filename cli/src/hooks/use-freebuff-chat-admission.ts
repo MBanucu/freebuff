@@ -4,6 +4,10 @@ import {
   freebucksShortfallLine,
 } from '@codebuff/common/util/freebuff-hours'
 import { formatFreebuffHardBlockedPrivacySignals } from '@codebuff/common/util/freebuff-privacy'
+import {
+  admissionFailureStatus,
+  syncAdmissionBlocker,
+} from '../lifecycle/admission-blockers'
 
 import {
   resolveFreebuffModelPickForSession,
@@ -109,10 +113,7 @@ export async function beginFreebuffChatAdmission(admission: ChatAdmission) {
 
 /** A session request's failure as `admission_status` (`^[a-z_]+$`, no HTTP code). */
 function sessionFailureStatus(failure: FreebuffSessionFailure): string {
-  if (failure.type === 'timeout') return 'request_timeout'
-  if (failure.type === 'http')
-    return failure.statusCode >= 500 ? 'server_error' : 'request_refused'
-  return 'request_failed'
+  return admissionFailureStatus(failure)
 }
 
 /** A turn is running: its stream is live or its chain is still in progress. */
@@ -147,6 +148,20 @@ export function useFreebuffChatAdmission(enabled: boolean) {
   const pickerOpen = useFreebuffChatStore((s) => s.pickerOpen)
   const session = useFreebuffSessionStore((s) => s.session)
   const failure = useFreebuffSessionStore((s) => s.failure)
+  const failedStatus =
+    admission?.phase === 'failed' ? admission.status : undefined
+  const publishedBlockerRef =
+    useRef<ReturnType<typeof syncAdmissionBlocker>>(null)
+
+  // Report each admission failure/modal as one lifecycle v2 blocker. Equal
+  // mapped blocker kinds are kept as-is; a dismissal clears only the blocker
+  // this hook published.
+  useEffect(() => {
+    publishedBlockerRef.current = syncAdmissionBlocker(
+      publishedBlockerRef.current,
+      failedStatus,
+    )
+  }, [failedStatus])
 
   useEffect(() => {
     if (!enabled || !admission) return

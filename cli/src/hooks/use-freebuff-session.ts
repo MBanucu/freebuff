@@ -272,7 +272,8 @@ async function restartFreebuffSession(
   // DELETE confirmed that the old slot is gone. Do not leave it looking live
   // while the replacement POST runs: if that reply is lost, cancellation must
   // target the NEW pending attempt, not the already-released old instance.
-  if (opts.releaseSlot) currentController?.apply(toLandingSession(currentSession))
+  if (opts.releaseSlot)
+    currentController?.apply(toLandingSession(currentSession))
   if (opts.resetChat) {
     useChatStore.getState().reset()
     // Rotate the chat id like /new does, so the next session saves to its own
@@ -856,7 +857,7 @@ export function useFreebuffSession({
           claimRetired = true
           apply(toLandingSession(currentSession))
           setFailure({
-            type: 'other',
+            type: 'purchase_claim_released',
             message:
               'This session was released. Choose a model to start a new session.',
             retry: null,
@@ -1205,12 +1206,20 @@ export function useFreebuffSession({
               getSelectedFreebuffModel(),
             ),
         })
-        if (cancelled || signal.aborted || generation !== restartGeneration ||
-            useFreebuffSessionStore.getState().session !== current) return
+        if (
+          cancelled ||
+          signal.aborted ||
+          generation !== restartGeneration ||
+          useFreebuffSessionStore.getState().session !== current
+        )
+          return
         // Refresh an idle catalog without adopting a different process's slot.
         if (!holdsLiveFreebuffSlot(current) && response.status === 'active') {
           apply(toLandingSession(response))
-        } else if (holdsLiveFreebuffSlot(current) && response.status === 'none') {
+        } else if (
+          holdsLiveFreebuffSlot(current) &&
+          response.status === 'none'
+        ) {
           apply({ ...toLandingSession(response), status: 'ended' })
         } else {
           apply(response)
@@ -1358,8 +1367,7 @@ export function useFreebuffSession({
     let unsubscribeCatalog: (() => void) | undefined
     const refreshForProtocol = () => {
       const status = useFreebuffSessionStore.getState().session?.status
-      if (status !== 'none' && status !== 'active' && status !== 'ended')
-        return
+      if (status !== 'none' && status !== 'active' && status !== 'ended') return
       controller?.refreshMetadata().catch(() => {})
     }
     afterCatalog(() => {

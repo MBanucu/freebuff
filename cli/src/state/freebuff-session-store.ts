@@ -34,7 +34,7 @@ export type FreebuffSessionFailure =
       statusCode: number
     })
   | (FreebuffSessionFailureBase & {
-      type: 'timeout' | 'other'
+      type: 'timeout' | 'other' | 'purchase_claim_released'
     })
 
 /**
