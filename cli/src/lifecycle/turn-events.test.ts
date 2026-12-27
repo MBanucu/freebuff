@@ -220,4 +220,40 @@ describe('turn event emit points', () => {
     ])
     expect(validateLifecycleV2Stream(second).ok).toBe(true)
   })
+
+  test('a session switch clears stale queued/completed state for reused turnIds', () => {
+    startReadySession('s-1')
+    // turn-a is completed as cancelled on s-1; turn-b is still queued on s-1.
+    expect(publishPromptAccepted('turn-a')).toBe(true)
+    expect(publishPromptQueued('turn-a')).toBe(true)
+    expect(publishQueuedTurnCancelled('turn-a')).toBe(true)
+    expect(publishPromptAccepted('turn-b')).toBe(true)
+    expect(publishPromptQueued('turn-b')).toBe(true)
+
+    const second = startReadySession('s-2')
+    // Reusing both ids on the new stream must not see the previous session's
+    // queued/completed sets: queued emits acceptance+queued, cancel completes.
+    expect(publishPromptQueued('turn-a')).toBe(true)
+    expect(publishQueuedTurnCancelled('turn-a')).toBe(true)
+    expect(publishPromptQueued('turn-b')).toBe(true)
+    expect(publishQueuedTurnCancelled('turn-b')).toBe(true)
+
+    expect(
+      types(second).filter((type) =>
+        [
+          'prompt_accepted',
+          'prompt_queued',
+          'turn_completed:cancelled',
+        ].includes(type),
+      ),
+    ).toEqual([
+      'prompt_accepted',
+      'prompt_queued',
+      'turn_completed:cancelled',
+      'prompt_accepted',
+      'prompt_queued',
+      'turn_completed:cancelled',
+    ])
+    expect(validateLifecycleV2Stream(second).ok).toBe(true)
+  })
 })

@@ -61,15 +61,13 @@ export function publishPromptAccepted(turnId: string): boolean {
  * still cannot publish, the wait is remembered as a pending marker.
  */
 export function publishPromptQueued(turnId: string): boolean {
-  if (
-    !turnId ||
-    completed.has(turnId) ||
-    started.has(turnId) ||
-    queued.has(turnId)
-  ) {
+  if (!turnId) return false
+  // Sync first so checks never read sets from a previous session's stream.
+  const hasSession = syncAuthority()
+  if (completed.has(turnId) || started.has(turnId) || queued.has(turnId)) {
     return false
   }
-  if (!syncAuthority()) {
+  if (!hasSession) {
     pendingQueued.add(turnId)
     return false
   }
@@ -130,12 +128,15 @@ export function publishTurnStarted(turnId: string): boolean {
  * to cancel a started turn; discards a pending marker that was never accepted.
  */
 export function publishQueuedTurnCancelled(turnId: string): boolean {
-  if (!turnId || completed.has(turnId) || started.has(turnId)) return false
+  if (!turnId) return false
+  // Sync first so checks never read sets from a previous session's stream.
+  const hasSession = syncAuthority()
+  if (completed.has(turnId) || started.has(turnId)) return false
   if (pendingQueued.has(turnId) && !accepted.has(turnId)) {
     pendingQueued.delete(turnId)
     return false
   }
-  if (!syncAuthority() || !accepted.has(turnId)) {
+  if (!hasSession || !accepted.has(turnId)) {
     pendingQueued.delete(turnId)
     return false
   }
