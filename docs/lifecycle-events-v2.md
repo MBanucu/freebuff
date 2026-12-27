@@ -1,0 +1,155 @@
+# Lifecycle Events v2 — single ordered fact spine
+
+Status: frozen contract, additive to v1 (`docs/lifecycle-events.md`). No v2
+events are emitted yet; the emit points land in a separate step.
+
+## Decision record
+
+The v1 prototype chose store-derived events (`state_changed` polls stores and
+coarse state is the only truth) and accepted the parity gap for turn events.
+This supersedes that decision for v2:
+
+- Lifecycle events are first-class domain facts emitted by the layer that owns
+  the fact: the send/queue layer owns `turnId` and turn facts; the session and
+  admission layers own session and admission facts.
+- All facts go through one ordered lifecycle emitter inside Freebuff. That
+  single place owns ordering, `seq`, validation and exactly-once terminal
+  events. Layers do not emit on their own transports.
+- `state_changed` is a projection computed by a pure reducer from the ordered
+  facts and emitted on the same stream with its own `seq`. It is never a fact
+  input and adapters never recompute it.
+- The dependency direction is: domain facts -> lifecycle contract -> transport
+  -> adapters (herdr plugin, UI, tests). Core stays vendor-neutral; the emitter
+  stays a cheap no-op when no subscriber or sink exists.
+
+## Envelope
+
+Every v2 event is one JSON object with these common fields:
+
+| Field            | Type   | Meaning                                                       |
+| ---------------- | ------ | ------------------------------------------------------------- |
+| `schema_version` | `2`    | Contract version; always `2` on a v2 stream.                  |
+| `seq`            | number | Starts at 1, increases by exactly 1 per emitted event.        |
+| `ts`             | number | Unix epoch timestamp in milliseconds.                         |
+| `sessionId`      | string | Non-empty session (conversation) id. Required on every event. |
+
+A stream carries exactly one `sessionId`. A new session is a new stream.
+
+## Facts
+
+| Event                   | Extra payload                                          | Emitted when                                               |
+| ----------------------- | ------------------------------------------------------ | ---------------------------------------------------------- |
+| `session_started`       | `cwd`, optional `model`                                | The CLI session begins. First event.                       |
+| `session_ready`         | —                                                      | The session can accept prompts.                            |
+| `session_ended`         | optional `reason`                                      | The session ends. Last event.                              |
+| `prompt_accepted`       | `turnId`                                               | A submitted prompt is accepted and gets a turn id.         |
+| `prompt_queued`         | `turnId`                                               | An accepted prompt waits in the queue behind another turn. |
+| `turn_started`          | `turnId`                                               | The agent starts processing the prompt.                    |
+| `turn_blocked`          | `turnId`, `kind`: `question` \| `permission` \| `auth` | The started turn waits for the user.                       |
+| `turn_resumed`          | `turnId`                                               | The blocked turn continues.                                |
+| `turn_completed`        | `turnId`, `outcome`: `done` \| `error` \| `cancelled`  | The turn ends, exactly once per `turnId`.                  |
+| `released_session`      | —                                                      | Released-session modal is shown.                           |
+| `hours_paywall`         | —                                                      | Hours paywall is shown.                                    |
+| `admission_error`       | —                                                      | Admission failed and needs a model choice.                 |
+| `session_expired_error` | —                                                      | Session-expired error panel is shown.                      |
+
+`state_changed` is not a fact. Its payload is `state`: `idle` \| `working` \|
+`blocked`.
+
+## Reducer and projection
+
+`cli/src/lifecycle/v2.ts` exports the pure reducer
+(`applyLifecycleV2Event`, `reduceLifecycleV2`) and `lifecycleV2Snapshot`.
+
+Rules:
+
+1. Before `session_ready` the derived state is `null`; no `state_changed` is
+   emitted yet.
+2. Precedence: `blocked` > `working` > `idle`.
+3. `blocked`: an active admission blocker (`released_session`,
+   `hours_paywall`, `admission_error`, `session_expired_error`) or at least one
+   blocked turn (`turn_blocked` not yet resumed or completed). The projection
+   tracks a set of blocked turn ids: when two turns are blocked, resuming one
+   keeps the state `blocked` until every blocked turn resumes or completes.
+4. `working`: at least one accepted turn is open (`prompt_accepted` not yet
+   completed), or a prompt is queued.
+5. `idle`: otherwise, after `session_ready`.
+6. An admission blocker clears on the next non-blocker fact (`prompt_accepted`,
+   `prompt_queued`, `turn_started`, `turn_resumed`, `session_ready`). It is not
+   a separate "cleared" event.
+7. `session_ended` is terminal and emits no `state_changed` after it; the
+   snapshot after session end reports `idle`.
+
+Whenever a fact changes the derived state, the core authority emits one
+`state_changed` with the new state immediately after that fact, on the same
+stream and with the next `seq`. No other `state_changed` is emitted.
+
+## Ordering and exactly-once rules
+
+1. `seq` starts at 1 and increases by exactly 1; consumers order by `seq`, not
+   `ts`.
+2. `session_started` is event 1 and appears exactly once; `session_ended` is
+   last; no event follows it.
+3. `session_ready` precedes the first `prompt_accepted`.
+4. For one `turnId`: `prompt_accepted` once, then `turn_started` once, then
+   zero or more `turn_blocked` / `turn_resumed` pairs, then `turn_completed`
+   once. `prompt_queued` can appear once after `prompt_accepted` and before
+   `turn_started`; a duplicate `prompt_queued` for the same turn is invalid.
+5. `turn_completed` appears exactly once per accepted `turnId`.
+6. A blocked turn cannot complete with `done`; it must complete with `error`
+   or `cancelled` if it ends while blocked.
+7. `state_changed` matches the reducer projection at that point.
+
+`validateLifecycleV2Stream(events)` checks all of the rules above and returns
+`{ ok, errors }`.
+
+## Snapshot and late subscribers
+
+A late or reconnecting subscriber receives:
+
+```json
+{
+  "type": "lifecycle_snapshot",
+  "schema_version": 2,
+  "seq": 12,
+  "sessionId": "s-1",
+  "state": "idle"
+}
+```
+
+`seq` is the last sequence number included in the projection. The subscriber
+resumes from `seq + 1` and ignores any event already covered. A snapshot is
+built with `lifecycleV2Snapshot(projection, seq)`.
+
+## Compatibility and rollout
+
+- `lifecycle_hello` version 2 advertises the v2 stream. v1 and v2 consumers
+  coexist during rollout.
+- v2 is additive: existing v1 events and socket transport keep working until
+  the emit points, reducer and plugin mapping land.
+- Consumers accept v1 (old core) and v2, ignore unknown event types, and only
+  enable turn and granular handling on v2.
+- Adapters map facts to their own model; they never reconstruct turn events
+  from `state_changed`.
+
+## Golden fixtures
+
+`cli/src/lifecycle/fixtures/lifecycle-v2.golden.json` is the versioned fixture
+file (`schema_version: 2`, `fixture_revision: 1`, `checksum: "sha256:..."`).
+It contains these sequences with full v2 events, `expected_final_state` and
+`final_snapshot`:
+
+- `queueing`
+- `paywall`
+- `modal_block`
+- `release`
+- `retry`
+- `cancellation`
+- `cancellation_while_blocked`
+- `session_end`
+
+The checksum is SHA-256 over the compact JSON of the fixture object without
+the `checksum` field, keeping the file's key order (`schema_version`,
+`fixture_revision`, `invariants`, `state_precedence`, `sequences`). A plugin
+repo copies this file into its tests and fails when the copied
+`schema_version` or checksum does not match its expected contract version.
