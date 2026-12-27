@@ -129,9 +129,16 @@ export function createLifecycleV2SocketTransport(
 
     current.on('connect', () => {
       if (socket !== current) return
-      // Do not attach to a stream that already ended or switched sessions.
+      // Do not attach to a stream that already ended or switched sessions, and
+      // stop retrying for this session instead of reconnecting to it forever.
       if (currentLifecycleV2Session()?.sessionId !== targetSessionId) {
-        fail(current)
+        clearRetry()
+        sessionId = null
+        detach()
+        socket = null
+        try {
+          current.destroy()
+        } catch {}
         return
       }
       retryDelayMs = baseDelay

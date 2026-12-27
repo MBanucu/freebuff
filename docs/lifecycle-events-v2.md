@@ -154,10 +154,20 @@ the subscription through `authority.subscribeWithSnapshot(listener)`.
 
 ## Compatibility and rollout
 
-- `lifecycle_hello` version 2 advertises the v2 stream. v1 and v2 consumers
-  coexist during rollout.
-- v2 is additive: existing v1 events and socket transport keep working until
-  the emit points, reducer and plugin mapping land.
+- **Default (no opt-in):** the v1 socket transport and its `lifecycle_hello`
+  (`version: 1`, without `supported_versions`) are unchanged. v1 consumers
+  keep working.
+- **Opt-in v2 transport:** set `FREEBUFF_LIFECYCLE_V2=1` together with
+  `FREEBUFF_LIFECYCLE_SOCKET`. The v1 socket sink is disabled for that process,
+  so the socket carries only the v2 stream. Each connection writes
+  `lifecycle_hello` with `version: 1` and `supported_versions: [1, 2]` (plus
+  `context`, `pid`, `cwd`), then `lifecycle_snapshot`, then v2 events from
+  `snapshot.seq + 1`. A reconnect repeats hello and a fresh snapshot.
+- Do not enable the opt-in against a consumer that only accepts v1; enable it
+  when the v2-capable plugin is deployed.
+- Model changes are v1-only metadata re-reports. They are not carried over the
+  v2 opt-in stream: `session_started` appears once with the model known at
+  session start, and a later model switch does not emit another v2 fact.
 - Consumers accept v1 (old core) and v2, ignore unknown event types, and only
   enable turn and granular handling on v2.
 - Adapters map facts to their own model; they never reconstruct turn events

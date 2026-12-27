@@ -5,6 +5,7 @@ import {
   type TransportSocket,
 } from './v2-socket-transport'
 import {
+  endLifecycleV2Session,
   publishLifecycleV2,
   resetLifecycleV2SessionForTests,
   startLifecycleV2Session,
@@ -138,6 +139,30 @@ describe('opt-in v2 socket transport', () => {
       outcome: 'done',
     })
     expect(second.written.length).toBe(written)
+  })
+
+  test('a connect after the stream ended does not attach or retry', async () => {
+    startLifecycleV2Session('s-1', { now: clock() })
+    publishLifecycleV2({ type: 'session_started', cwd: '/repo' })
+    publishLifecycleV2({ type: 'session_ready' })
+    const sockets: FakeSocket[] = []
+    const transport = createLifecycleV2SocketTransport({
+      socketPath: '/tmp/fake-v2.sock',
+      retryDelayMs: 1,
+      createSocket: () => {
+        const socket = new FakeSocket()
+        sockets.push(socket)
+        return socket
+      },
+    })
+    transport.connect('s-1')
+    expect(endLifecycleV2Session('user_exit')).toBe(true)
+    const socket = sockets[0]!
+    socket.emit('connect')
+    expect(socket.written).toEqual([])
+    expect(socket.destroyed).toBe(true)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    expect(sockets.length).toBe(1)
   })
 
   test('close detaches the listener and stops retries', async () => {
