@@ -401,8 +401,9 @@ export interface LifecycleV2Validation {
  *   session_ready precedes the first prompt_accepted, session_ended is last;
  * - each turnId is accepted at most once, queued at most once before it starts,
  *   started at most once, blocked only after it started, resumed only after a
- *   block, and completed exactly once with a valid outcome; no event follows a
- *   turn's completion;
+ *   block, and completed exactly once with a valid outcome; a turn that never
+ *   started can only complete as cancelled; no event follows a turn's
+ *   completion;
  * - state_changed entries are reducer-emitted: one must follow each fact that
  *   changes the projection, its state must match the projection, and no other
  *   state_changed is allowed.
@@ -557,9 +558,9 @@ export function validateLifecycleV2Stream(
             `${where}: turn_completed without prompt_accepted for ${event.turnId}`,
           )
         }
-        if (!started.has(event.turnId)) {
+        if (!started.has(event.turnId) && event.outcome !== 'cancelled') {
           errors.push(
-            `${where}: turn_completed before turn_started for ${event.turnId}`,
+            `${where}: turn_completed ${event.outcome} before turn_started for ${event.turnId}`,
           )
         }
         if (completed.has(event.turnId)) {

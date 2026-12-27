@@ -51,6 +51,7 @@ const expectedSequences = [
   'retry',
   'cancellation',
   'cancellation_while_blocked',
+  'queued_cancel',
   'session_end',
 ]
 

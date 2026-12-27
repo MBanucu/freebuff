@@ -60,6 +60,14 @@ A stream carries exactly one `sessionId`. A new session is a new stream.
 
 `cli/src/lifecycle/v2.ts` exports the pure reducer
 (`applyLifecycleV2Event`, `reduceLifecycleV2`) and `lifecycleV2Snapshot`.
+`cli/src/lifecycle/v2-authority.ts` is the single writer for one session: it
+assigns `seq`/`ts`, checks incremental invariants, ignores duplicate publishes
+by event identity, appends at most one `state_changed` right after a changing
+fact, and emits a snapshot for late subscribers. On `session_ended` it first
+completes every open or queued turn as `cancelled`, then emits `session_ended`
+as the final event. It is idempotent, allows only one active admission blocker
+at a time, and ignores a second `session_started` so a transport reconnect
+never restarts the stream.
 
 Rules:
 
@@ -95,6 +103,9 @@ stream and with the next `seq`. No other `state_changed` is emitted.
    zero or more `turn_blocked` / `turn_resumed` pairs, then `turn_completed`
    once. `prompt_queued` can appear once after `prompt_accepted` and before
    `turn_started`; a duplicate `prompt_queued` for the same turn is invalid.
+   A turn that was accepted (and optionally queued) but never started can only
+   complete as `cancelled` — this is how a queued prompt withdrawn before
+   execution is represented. `done` and `error` still require `turn_started`.
 5. `turn_completed` appears exactly once per accepted `turnId`.
 6. A blocked turn cannot complete with `done`; it must complete with `error`
    or `cancelled` if it ends while blocked.
@@ -135,7 +146,7 @@ built with `lifecycleV2Snapshot(projection, seq)`.
 ## Golden fixtures
 
 `cli/src/lifecycle/fixtures/lifecycle-v2.golden.json` is the versioned fixture
-file (`schema_version: 2`, `fixture_revision: 1`, `checksum: "sha256:..."`).
+file (`schema_version: 2`, `fixture_revision: 2`, `checksum: "sha256:..."`).
 It contains these sequences with full v2 events, `expected_final_state` and
 `final_snapshot`:
 
@@ -146,6 +157,7 @@ It contains these sequences with full v2 events, `expected_final_state` and
 - `retry`
 - `cancellation`
 - `cancellation_while_blocked`
+- `queued_cancel`
 - `session_end`
 
 The checksum is SHA-256 over the compact JSON of the fixture object without

@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "fixture_revision": 1,
+  "fixture_revision": 2,
   "invariants": [
     "schema_version is 2 on every event",
     "seq starts at 1 and increases by exactly 1",
@@ -634,6 +634,149 @@
         "state": "idle"
       }
     },
+    "queued_cancel": {
+      "description": "A queued turn is withdrawn before it starts and completes as cancelled; the active turn continues.",
+      "events": [
+        {
+          "schema_version": 2,
+          "seq": 1,
+          "ts": 1766400000000,
+          "sessionId": "s-golden",
+          "type": "session_started",
+          "cwd": "/repo"
+        },
+        {
+          "schema_version": 2,
+          "seq": 2,
+          "ts": 1766400000100,
+          "sessionId": "s-golden",
+          "type": "session_ready"
+        },
+        {
+          "schema_version": 2,
+          "seq": 3,
+          "ts": 1766400000200,
+          "sessionId": "s-golden",
+          "type": "state_changed",
+          "state": "idle"
+        },
+        {
+          "schema_version": 2,
+          "seq": 4,
+          "ts": 1766400000300,
+          "sessionId": "s-golden",
+          "type": "prompt_accepted",
+          "turnId": "t-1"
+        },
+        {
+          "schema_version": 2,
+          "seq": 5,
+          "ts": 1766400000400,
+          "sessionId": "s-golden",
+          "type": "state_changed",
+          "state": "working"
+        },
+        {
+          "schema_version": 2,
+          "seq": 6,
+          "ts": 1766400000500,
+          "sessionId": "s-golden",
+          "type": "turn_started",
+          "turnId": "t-1"
+        },
+        {
+          "schema_version": 2,
+          "seq": 7,
+          "ts": 1766400000600,
+          "sessionId": "s-golden",
+          "type": "prompt_accepted",
+          "turnId": "t-2"
+        },
+        {
+          "schema_version": 2,
+          "seq": 8,
+          "ts": 1766400000700,
+          "sessionId": "s-golden",
+          "type": "prompt_queued",
+          "turnId": "t-2"
+        },
+        {
+          "schema_version": 2,
+          "seq": 9,
+          "ts": 1766400000800,
+          "sessionId": "s-golden",
+          "type": "turn_completed",
+          "turnId": "t-2",
+          "outcome": "cancelled"
+        },
+        {
+          "schema_version": 2,
+          "seq": 10,
+          "ts": 1766400000900,
+          "sessionId": "s-golden",
+          "type": "turn_blocked",
+          "turnId": "t-1",
+          "kind": "question"
+        },
+        {
+          "schema_version": 2,
+          "seq": 11,
+          "ts": 1766400001000,
+          "sessionId": "s-golden",
+          "type": "state_changed",
+          "state": "blocked"
+        },
+        {
+          "schema_version": 2,
+          "seq": 12,
+          "ts": 1766400001100,
+          "sessionId": "s-golden",
+          "type": "turn_resumed",
+          "turnId": "t-1"
+        },
+        {
+          "schema_version": 2,
+          "seq": 13,
+          "ts": 1766400001200,
+          "sessionId": "s-golden",
+          "type": "state_changed",
+          "state": "working"
+        },
+        {
+          "schema_version": 2,
+          "seq": 14,
+          "ts": 1766400001300,
+          "sessionId": "s-golden",
+          "type": "turn_completed",
+          "turnId": "t-1",
+          "outcome": "done"
+        },
+        {
+          "schema_version": 2,
+          "seq": 15,
+          "ts": 1766400001400,
+          "sessionId": "s-golden",
+          "type": "state_changed",
+          "state": "idle"
+        },
+        {
+          "schema_version": 2,
+          "seq": 16,
+          "ts": 1766400001500,
+          "sessionId": "s-golden",
+          "type": "session_ended",
+          "reason": "user_exit"
+        }
+      ],
+      "expected_final_state": "idle",
+      "final_snapshot": {
+        "type": "lifecycle_snapshot",
+        "schema_version": 2,
+        "seq": 16,
+        "sessionId": "s-golden",
+        "state": "idle"
+      }
+    },
     "cancellation_while_blocked": {
       "description": "A blocked turn is cancelled while waiting for the user; the outcome is cancelled, not done.",
       "events": [
@@ -823,5 +966,5 @@
       }
     }
   },
-  "checksum": "sha256:adb00d90def4f01f6108dd071adad758e23dc60c70d62e610457f8617ae653cc"
+  "checksum": "sha256:733f883f699e1fc493d2d7ec6fffe28bbbd3e6fcc9a4b93e556123c9956c03ab"
 }
