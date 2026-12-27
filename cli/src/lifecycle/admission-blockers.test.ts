@@ -6,6 +6,7 @@ import {
   admissionFailureStatus,
   publishAdmissionBlocker,
   publishAdmissionDismissed,
+  syncAdmissionBlocker,
 } from './admission-blockers'
 import {
   publishLifecycleV2,
@@ -122,6 +123,53 @@ describe('admission blocker mappings', () => {
     expect(
       validation.errors.some((error) => error.includes('admission_dismissed')),
     ).toBe(true)
+  })
+
+  test('statuses mapping to the same blocker do not dismiss or republish', () => {
+    const events = startReadySession()
+    let current = syncAdmissionBlocker(null, 'rate_limited')
+    expect(current?.type).toBe('hours_paywall')
+    const before = events.length
+    // paywall maps to the same hours_paywall blocker: no transient idle.
+    current = syncAdmissionBlocker(current, 'paywall')
+    expect(current?.type).toBe('hours_paywall')
+    expect(events.length).toBe(before)
+    expect(types(events).filter((type) => type === 'hours_paywall')).toEqual([
+      'hours_paywall',
+    ])
+    expect(
+      types(events).filter((type) => type === 'admission_dismissed'),
+    ).toEqual([])
+
+    // Dismiss returns to idle; a later different blocker is accepted.
+    current = syncAdmissionBlocker(current, undefined)
+    expect(current).toBeNull()
+    expect(types(events)).toContain('admission_dismissed')
+    current = syncAdmissionBlocker(current, 'session_expired')
+    expect(current?.type).toBe('session_expired_error')
+    expect(types(events)).toContain('session_expired_error')
+    expect(validateLifecycleV2Stream(events).ok).toBe(true)
+  })
+
+  test('a source that published nothing does not dismiss another active blocker', () => {
+    const events = startReadySession()
+    // Another source (for example the gate handler) already blocks the stream.
+    expect(
+      publishAdmissionBlocker(
+        admissionBlockerForGate('session_superseded', 'taken_over'),
+      ),
+    ).toBe(true)
+    // This source's publish is ignored by the authority, so it tracks nothing.
+    let current = syncAdmissionBlocker(null, 'rate_limited')
+    expect(current).toBeNull()
+    // Clearing its failed status must not dismiss the other source's blocker.
+    current = syncAdmissionBlocker(current, undefined)
+    expect(current).toBeNull()
+    expect(
+      types(events).filter((type) => type === 'admission_dismissed'),
+    ).toEqual([])
+    expect(types(events)).toContain('released_session')
+    expect(validateLifecycleV2Stream(events).ok).toBe(true)
   })
 
   test('gate kinds map session_superseded by reason and skip request-only errors', () => {

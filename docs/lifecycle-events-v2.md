@@ -168,6 +168,11 @@ the subscription through `authority.subscribeWithSnapshot(listener)`.
 - Model changes are v1-only metadata re-reports. They are not carried over the
   v2 opt-in stream: `session_started` appears once with the model known at
   session start, and a later model switch does not emit another v2 fact.
+- Turn-blocker coverage is partial: only `question` is emitted today (from the
+  ask-user bridge). The CLI has no truthful permission/tool-approval or
+  login/auth prompt surface during a started turn, so `permission` and `auth`
+  stay valid contract enum values and the emit-point helpers accept them, but
+  core does not emit them yet.
 - Consumers accept v1 (old core) and v2, ignore unknown event types, and only
   enable turn and granular handling on v2.
 - Adapters map facts to their own model; they never reconstruct turn events

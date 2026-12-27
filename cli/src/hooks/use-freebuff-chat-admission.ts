@@ -5,10 +5,8 @@ import {
 } from '@codebuff/common/util/freebuff-hours'
 import { formatFreebuffHardBlockedPrivacySignals } from '@codebuff/common/util/freebuff-privacy'
 import {
-  admissionBlockerForStatus,
   admissionFailureStatus,
-  publishAdmissionBlocker,
-  publishAdmissionDismissed,
+  syncAdmissionBlocker,
 } from '../lifecycle/admission-blockers'
 
 import {
@@ -152,23 +150,17 @@ export function useFreebuffChatAdmission(enabled: boolean) {
   const failure = useFreebuffSessionStore((s) => s.failure)
   const failedStatus =
     admission?.phase === 'failed' ? admission.status : undefined
-  const previousFailedStatusRef = useRef<string | undefined>(undefined)
+  const publishedBlockerRef =
+    useRef<ReturnType<typeof syncAdmissionBlocker>>(null)
 
-  // Report each admission failure/modal as one lifecycle v2 blocker. The
-  // authority ignores a duplicate while one is already active. When the modal
-  // is dismissed or resolved, clear the active blocker so a later blocker can
-  // be published.
+  // Report each admission failure/modal as one lifecycle v2 blocker. Equal
+  // mapped blocker kinds are kept as-is; a dismissal clears only the blocker
+  // this hook published.
   useEffect(() => {
-    const previous = previousFailedStatusRef.current
-    // Dismiss the previous modal's blocker when it closes or changes directly
-    // to a different failed status, so the new blocker is not suppressed.
-    if (previous && previous !== failedStatus) {
-      publishAdmissionDismissed()
-    }
-    if (failedStatus) {
-      publishAdmissionBlocker(admissionBlockerForStatus(failedStatus))
-    }
-    previousFailedStatusRef.current = failedStatus
+    publishedBlockerRef.current = syncAdmissionBlocker(
+      publishedBlockerRef.current,
+      failedStatus,
+    )
   }, [failedStatus])
 
   useEffect(() => {

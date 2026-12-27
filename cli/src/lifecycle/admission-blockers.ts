@@ -94,3 +94,23 @@ export function publishAdmissionBlocker(
 export function publishAdmissionDismissed(): boolean {
   return publishLifecycleV2({ type: 'admission_dismissed' })
 }
+
+/**
+ * Advances the blocker published by one source as its failed status changes.
+ * Two statuses that map to the same blocker kind do not dismiss and republish,
+ * so there is no transient idle and no duplicate block. `previous` is only the
+ * blocker this source actually published, so clearing it never dismisses a
+ * different active blocker.
+ */
+export function syncAdmissionBlocker(
+  previous: AdmissionBlocker | null,
+  failedStatus: string | undefined,
+): AdmissionBlocker | null {
+  const next = admissionBlockerForStatus(failedStatus)
+  const previousKind = previous?.type ?? null
+  const nextKind = next?.type ?? null
+  if (previous && previousKind !== nextKind) publishAdmissionDismissed()
+  if (!next) return null
+  if (previousKind === nextKind) return previous
+  return publishAdmissionBlocker(next) ? next : null
+}

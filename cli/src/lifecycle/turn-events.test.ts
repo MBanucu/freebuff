@@ -330,6 +330,38 @@ describe('turn event emit points', () => {
     expect(validateLifecycleV2Stream(events).ok).toBe(true)
   })
 
+  test('permission and auth block kinds emit and validate when a surface maps them', () => {
+    const events = startReadySession()
+    expect(publishPromptAccepted('turn-p')).toBe(true)
+    expect(publishTurnStarted('turn-p')).toBe(true)
+    expect(publishTurnBlocked('turn-p', 'permission')).toBe(true)
+    expect(publishTurnResumed('turn-p')).toBe(true)
+    expect(publishTurnCompleted('turn-p', 'done')).toBe(true)
+
+    expect(publishPromptAccepted('turn-a')).toBe(true)
+    expect(publishTurnStarted('turn-a')).toBe(true)
+    expect(publishTurnBlocked('turn-a', 'auth')).toBe(true)
+    expect(publishTurnCompletedDone('turn-a')).toBe(true)
+
+    expect(
+      events.some(
+        (event) =>
+          event.type === 'turn_blocked' &&
+          event.turnId === 'turn-p' &&
+          event.kind === 'permission',
+      ),
+    ).toBe(true)
+    expect(
+      events.some(
+        (event) =>
+          event.type === 'turn_blocked' &&
+          event.turnId === 'turn-a' &&
+          event.kind === 'auth',
+      ),
+    ).toBe(true)
+    expect(validateLifecycleV2Stream(events).ok).toBe(true)
+  })
+
   test('queued cancellation validates in a full session ending', () => {
     const events = startReadySession()
     expect(publishPromptAccepted('turn-a')).toBe(true)
