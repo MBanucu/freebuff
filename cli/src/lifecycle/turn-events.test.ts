@@ -1,11 +1,14 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 
 import {
+  currentActiveTurnId,
   flushPendingPromptQueued,
   publishPromptAccepted,
   publishPromptQueued,
   publishQueuedTurnCancelled,
+  publishTurnBlocked,
   publishTurnCompleted,
+  publishTurnResumed,
   publishTurnStarted,
   resetTurnEventTrackingForTests,
 } from './turn-events'
@@ -255,6 +258,39 @@ describe('turn event emit points', () => {
     expect(
       events.some((event) => 'turnId' in event && event.turnId === 'turn-x'),
     ).toBe(false)
+    expect(validateLifecycleV2Stream(events).ok).toBe(true)
+  })
+
+  test('a started turn blocks on a question and resumes once', () => {
+    const events = startReadySession()
+    expect(publishPromptAccepted('turn-q')).toBe(true)
+    expect(publishTurnBlocked('turn-q', 'question')).toBe(false)
+    expect(publishTurnStarted('turn-q')).toBe(true)
+    expect(currentActiveTurnId()).toBe('turn-q')
+    expect(publishTurnBlocked('turn-q', 'question')).toBe(true)
+    expect(publishTurnBlocked('turn-q', 'question')).toBe(false)
+    expect(
+      events.some(
+        (event) => event.type === 'state_changed' && event.state === 'blocked',
+      ),
+    ).toBe(true)
+    expect(publishTurnResumed('turn-q')).toBe(true)
+    expect(publishTurnResumed('turn-q')).toBe(false)
+    expect(publishTurnCompleted('turn-q', 'done')).toBe(true)
+    expect(currentActiveTurnId()).toBeUndefined()
+    expect(types(events)).toContain('turn_blocked')
+    expect(types(events)).toContain('turn_resumed')
+    expect(validateLifecycleV2Stream(events).ok).toBe(true)
+  })
+
+  test('a blocked turn can complete as cancelled but not done', () => {
+    const events = startReadySession()
+    expect(publishPromptAccepted('turn-q')).toBe(true)
+    expect(publishTurnStarted('turn-q')).toBe(true)
+    expect(publishTurnBlocked('turn-q', 'question')).toBe(true)
+    expect(publishTurnCompleted('turn-q', 'done')).toBe(false)
+    expect(publishTurnCompleted('turn-q', 'cancelled')).toBe(true)
+    expect(currentActiveTurnId()).toBeUndefined()
     expect(validateLifecycleV2Stream(events).ok).toBe(true)
   })
 

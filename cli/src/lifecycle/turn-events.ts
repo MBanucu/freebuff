@@ -17,6 +17,8 @@ let accepted = new Set<string>()
 let queued = new Set<string>()
 let started = new Set<string>()
 let completed = new Set<string>()
+let blocked = new Set<string>()
+let activeTurnId: string | undefined
 // Turn ids whose wait was observed before the session could publish it.
 // These are not yet accepted on any stream.
 let pendingQueued = new Set<string>()
@@ -34,6 +36,8 @@ function syncAuthority(): boolean {
     queued = new Set()
     started = new Set()
     completed = new Set()
+    blocked = new Set()
+    activeTurnId = undefined
     pendingQueued = carried
   }
   return authority !== null
@@ -117,9 +121,36 @@ export function publishTurnStarted(turnId: string): boolean {
   const published = publishLifecycleV2({ type: 'turn_started', turnId })
   if (published) {
     started.add(turnId)
+    activeTurnId = turnId
     queued.delete(turnId)
     pendingQueued.delete(turnId)
   }
+  return published
+}
+
+/** The turn currently running, when one has been started on this stream. */
+export function currentActiveTurnId(): string | undefined {
+  syncAuthority()
+  return activeTurnId
+}
+
+/** Marks the active started turn as blocked (for example on ask_user). */
+export function publishTurnBlocked(
+  turnId: string,
+  kind: 'question' | 'permission' | 'auth',
+): boolean {
+  if (!turnId || !syncAuthority()) return false
+  if (!started.has(turnId) || completed.has(turnId)) return false
+  const published = publishLifecycleV2({ type: 'turn_blocked', turnId, kind })
+  if (published) blocked.add(turnId)
+  return published
+}
+
+/** Clears a blocked turn once the blocking surface resolves. */
+export function publishTurnResumed(turnId: string): boolean {
+  if (!turnId || !syncAuthority()) return false
+  const published = publishLifecycleV2({ type: 'turn_resumed', turnId })
+  if (published) blocked.delete(turnId)
   return published
 }
 
@@ -137,6 +168,7 @@ export function publishTurnCompleted(
   const hasSession = syncAuthority()
   if (completed.has(turnId)) return false
   if (outcome !== 'cancelled' && !started.has(turnId)) return false
+  if (outcome === 'done' && blocked.has(turnId)) return false
   if (!hasSession || !accepted.has(turnId)) {
     // A cancelled prompt that waited before readiness was never accepted:
     // discard its pending marker even when no authority is active.
@@ -150,6 +182,8 @@ export function publishTurnCompleted(
   })
   if (published) {
     completed.add(turnId)
+    blocked.delete(turnId)
+    if (activeTurnId === turnId) activeTurnId = undefined
     queued.delete(turnId)
     pendingQueued.delete(turnId)
   }
@@ -193,5 +227,7 @@ export function resetTurnEventTrackingForTests(): void {
   queued = new Set()
   started = new Set()
   completed = new Set()
+  blocked = new Set()
+  activeTurnId = undefined
   pendingQueued = new Set()
 }
