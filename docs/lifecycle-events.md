@@ -14,6 +14,11 @@ consumer-neutral lifecycle event stream at one isolated boundary. Core code does
 not know who consumes events. Consumers subscribe to the stream or read its
 NDJSON form, and each consumer adapts the stream to its own needs.
 
+The v2 contract — one ordered stream of domain facts, a pure state reducer,
+and snapshots for late subscribers — is frozen in
+[`docs/lifecycle-events-v2.md`](./lifecycle-events-v2.md). The v1 sections
+below stay valid until the v2 emit points land.
+
 The slim interface has three parts, all consumer-agnostic:
 
 - the contract and its types: this document and
@@ -293,6 +298,10 @@ There are two ways to produce these events:
 
 **Decision:** the prototype derives events from observable store state. It does
 not add transition-point emits to core code.
+
+**Superseded by v2:** the v2 contract replaces store-derived state with one
+ordered spine of domain facts and a reducer projection; see
+[`docs/lifecycle-events-v2.md`](./lifecycle-events-v2.md).
 
 ### Gaps this accepts
 
