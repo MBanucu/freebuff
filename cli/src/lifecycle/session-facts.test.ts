@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 
-import { syncAdmissionBlocker } from './admission-blockers'
+import {
+  admissionBlockerForStatus,
+  publishAdmissionBlocker,
+  syncAdmissionBlocker,
+} from './admission-blockers'
 import { createSessionFactsWire } from './session-facts'
 import {
   publishPromptAccepted,
@@ -187,6 +191,160 @@ describe('v2 session facts', () => {
     expect(events.length).toBe(count)
     expect(wire.isActive()).toBe(false)
     expect(validateLifecycleV2Stream(releaseStream).ok).toBe(true)
+  })
+
+  test('active session superseded publishes session_taken_over before ending the stream', () => {
+    const events: LifecycleV2Event[] = []
+    const wire = createSessionFactsWire({
+      sink: (event) => events.push(event),
+      now: clock(),
+    })
+    const base = { sessionId: 's-1', chatSurfaceActive: true, cwd: '/repo' }
+    wire.observe({ ...base, status: undefined })
+    wire.observe({ ...base, status: 'active' })
+    wire.observe({ ...base, status: 'superseded' })
+
+    expect(types(events)).toEqual([
+      'session_started',
+      'session_ready',
+      'state_changed',
+      'session_taken_over',
+      'state_changed',
+      'session_ended',
+    ])
+    expect(events[4]).toMatchObject({
+      type: 'state_changed',
+      state: 'blocked_session_taken_over',
+    })
+    expect(events.at(-1)).toMatchObject({
+      type: 'session_ended',
+      reason: 'status_other',
+      status: 'superseded',
+    })
+    expect(wire.isActive()).toBe(false)
+    expect(validateLifecycleV2Stream(events).ok).toBe(true)
+  })
+
+  test('a gate-published session_taken_over is not duplicated when status becomes superseded', () => {
+    const events: LifecycleV2Event[] = []
+    const wire = createSessionFactsWire({
+      sink: (event) => events.push(event),
+      now: clock(),
+    })
+    const base = { sessionId: 's-1', chatSurfaceActive: true, cwd: '/repo' }
+    wire.observe({ ...base, status: undefined })
+    wire.observe({ ...base, status: 'active' })
+    // The 409 session_superseded/taken_over gate already reported the blocker.
+    expect(
+      publishAdmissionBlocker(admissionBlockerForStatus('superseded')),
+    ).toBe(true)
+    wire.observe({ ...base, status: 'superseded' })
+
+    expect(
+      types(events).filter((type) => type === 'session_taken_over'),
+    ).toEqual(['session_taken_over'])
+    expect(
+      events.filter(
+        (event) =>
+          event.type === 'state_changed' &&
+          event.state === 'blocked_session_taken_over',
+      ),
+    ).toHaveLength(1)
+    expect(types(events).filter((type) => type === 'session_ended')).toEqual([
+      'session_ended',
+    ])
+    expect(events.at(-1)).toMatchObject({
+      type: 'session_ended',
+      reason: 'status_other',
+      status: 'superseded',
+    })
+    expect(validateLifecycleV2Stream(events).ok).toBe(true)
+  })
+
+  test('startup superseded status emits session_taken_over on a fresh stream', () => {
+    const events: LifecycleV2Event[] = []
+    const wire = createSessionFactsWire({
+      sink: (event) => events.push(event),
+      now: clock(),
+    })
+    const base = { sessionId: 's-1', chatSurfaceActive: true, cwd: '/repo' }
+    wire.observe({ ...base, status: 'superseded' })
+    expect(types(events)).toEqual([
+      'session_started',
+      'session_ready',
+      'state_changed',
+      'session_taken_over',
+      'state_changed',
+    ])
+    expect(events.at(-1)).toMatchObject({
+      type: 'state_changed',
+      state: 'blocked_session_taken_over',
+    })
+    expect(wire.isActive()).toBe(true)
+    expect(validateLifecycleV2Stream(events).ok).toBe(true)
+
+    // Repeated observations of the same status emit nothing more.
+    const count = events.length
+    wire.observe({ ...base, status: 'superseded' })
+    expect(events.length).toBe(count)
+
+    // Status leaves superseded: the status-derived blocker is dismissed.
+    wire.observe({ ...base, status: 'active' })
+    expect(types(events)).toContain('admission_dismissed')
+    expect(events.at(-1)).toMatchObject({
+      type: 'state_changed',
+      state: 'idle',
+    })
+    expect(validateLifecycleV2Stream(events).ok).toBe(true)
+  })
+
+  test('superseded after a status end opens a fresh stream and ends on the next status', () => {
+    const events: LifecycleV2Event[] = []
+    const wire = createSessionFactsWire({
+      sink: (event) => events.push(event),
+      now: clock(),
+    })
+    const base = { sessionId: 's-1', chatSurfaceActive: true, cwd: '/repo' }
+    wire.observe({ ...base, status: undefined })
+    wire.observe({ ...base, status: 'active' })
+    wire.observe({ ...base, status: 'ended' })
+    expect(wire.isActive()).toBe(false)
+
+    const noticeStart = events.length
+    wire.observe({ ...base, status: 'superseded' })
+    const noticeEvents = events.slice(noticeStart)
+    expect(noticeEvents.map((event) => event.type)).toEqual([
+      'session_started',
+      'session_ready',
+      'state_changed',
+      'session_taken_over',
+      'state_changed',
+    ])
+    expect(noticeEvents[0]?.seq).toBe(1)
+    expect(noticeEvents.at(-1)).toMatchObject({
+      type: 'state_changed',
+      state: 'blocked_session_taken_over',
+    })
+    expect(wire.isActive()).toBe(true)
+
+    // A new active status ends the notice stream and starts a fresh one.
+    wire.observe({ ...base, status: 'active' })
+    const endIndex = events.findIndex(
+      (event, index) => index >= noticeStart && event.type === 'session_ended',
+    )
+    expect(endIndex).toBeGreaterThan(-1)
+    const noticeStream = events.slice(noticeStart, endIndex + 1)
+    expect(noticeStream.at(-1)).toMatchObject({
+      type: 'session_ended',
+      reason: 'status_other',
+      status: 'superseded',
+    })
+    expect(validateLifecycleV2Stream(noticeStream).ok).toBe(true)
+    const rejoin = events.slice(endIndex + 1)
+    expect(rejoin[0]?.seq).toBe(1)
+    expect(rejoin[0]?.type).toBe('session_started')
+    expect(rejoin.map((event) => event.type)).toContain('session_ready')
+    expect(validateLifecycleV2Stream(rejoin).ok).toBe(true)
   })
 
   test('unmount ends the active stream once', () => {

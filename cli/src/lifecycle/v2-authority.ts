@@ -36,6 +36,7 @@ export type LifecycleV2Draft =
   | { type: 'turn_resumed'; turnId: string }
   | { type: 'turn_completed'; turnId: string; outcome: V2TurnOutcome }
   | { type: 'released_session' }
+  | { type: 'session_taken_over' }
   | { type: 'hours_paywall'; reason: V2PaywallReason }
   | { type: 'session_expired' }
   | { type: 'waiting_room_required' }

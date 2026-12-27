@@ -15,6 +15,7 @@ import type { LifecycleV2Draft } from './v2-authority'
 
 export type AdmissionBlocker =
   | { type: 'released_session' }
+  | { type: 'session_taken_over' }
   | { type: 'hours_paywall'; reason: V2PaywallReason }
   | { type: 'session_expired' }
   | { type: 'waiting_room_required' }
@@ -53,6 +54,9 @@ export function admissionBlockerForStatus(
     case 'paywall':
       return { type: 'hours_paywall', reason: 'paywall' }
     case 'superseded':
+      // Another CLI rotated our instance id: a known takeover, not a modal
+      // release. Keep it distinct from the released-claim blocker.
+      return { type: 'session_taken_over' }
     case 'purchase_claim_released':
       return { type: 'released_session' }
     case 'session_expired':
@@ -72,11 +76,11 @@ export function admissionBlockerForStatus(
 }
 
 /**
- * Server session gate → blocker fact. Only the takeover reading of
- * session_superseded is the released-session modal; refunded start and
- * closed-session readings get their own session_superseded blocker with the
- * reason. A withdrawn model keeps the session and is a request-only error
- * banner, so it has no admission blocker.
+ * Server session gate → blocker fact. The takeover reading of
+ * session_superseded is its own session_taken_over blocker; refunded start
+ * and closed-session readings get session_superseded with the reason. A
+ * withdrawn model keeps the session and is a request-only error banner, so it
+ * has no admission blocker.
  */
 export function admissionBlockerForGate(
   kind: string,
@@ -91,7 +95,7 @@ export function admissionBlockerForGate(
       return { type: 'session_model_mismatch' }
     case 'session_superseded':
       if (supersededReason === undefined || supersededReason === 'taken_over') {
-        return { type: 'released_session' }
+        return { type: 'session_taken_over' }
       }
       return {
         type: 'session_superseded',

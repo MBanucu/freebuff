@@ -52,7 +52,7 @@ describe('admission blocker mappings', () => {
       reason: 'paywall',
     })
     expect(admissionBlockerForStatus('superseded')).toEqual({
-      type: 'released_session',
+      type: 'session_taken_over',
     })
     expect(admissionBlockerForStatus('session_expired')).toEqual({
       type: 'session_expired',
@@ -230,7 +230,7 @@ describe('admission blocker mappings', () => {
     expect(
       types(events).filter((type) => type === 'admission_dismissed'),
     ).toEqual([])
-    expect(types(events)).toContain('released_session')
+    expect(types(events)).toContain('session_taken_over')
     expect(validateLifecycleV2Stream(events).ok).toBe(true)
   })
 
@@ -246,9 +246,13 @@ describe('admission blocker mappings', () => {
     })
     expect(admissionBlockerForGate('session_superseded', 'taken_over')).toEqual(
       {
-        type: 'released_session',
+        type: 'session_taken_over',
       },
     )
+    // A session_superseded gate without a reason keeps the takeover reading.
+    expect(admissionBlockerForGate('session_superseded')).toEqual({
+      type: 'session_taken_over',
+    })
     expect(
       admissionBlockerForGate('session_superseded', 'refunded_start'),
     ).toEqual({
@@ -305,10 +309,45 @@ describe('admission blocker mappings', () => {
     const events = startReadySession()
     expect(
       publishAdmissionBlocker(
-        admissionBlockerForGate('session_superseded', 'taken_over'),
+        admissionBlockerForStatus('purchase_claim_released'),
       ),
     ).toBe(true)
     expect(types(events)).toContain('released_session')
+    expect(
+      events.some(
+        (event) =>
+          event.type === 'state_changed' &&
+          event.state === 'blocked_released_session',
+      ),
+    ).toBe(true)
     expect(validateLifecycleV2Stream(events).ok).toBe(true)
   })
+
+  test.each([
+    [
+      'taken_over gate',
+      admissionBlockerForGate('session_superseded', 'taken_over'),
+    ],
+    [
+      'taken_over gate without reason',
+      admissionBlockerForGate('session_superseded'),
+    ],
+    ['superseded status', admissionBlockerForStatus('superseded')],
+  ])(
+    'session_taken_over blocker emits and validates (%s)',
+    (_label, blocker) => {
+      const events = startReadySession()
+      expect(publishAdmissionBlocker(blocker)).toBe(true)
+      expect(types(events)).toContain('session_taken_over')
+      expect(types(events)).not.toContain('released_session')
+      expect(
+        events.some(
+          (event) =>
+            event.type === 'state_changed' &&
+            event.state === 'blocked_session_taken_over',
+        ),
+      ).toBe(true)
+      expect(validateLifecycleV2Stream(events).ok).toBe(true)
+    },
+  )
 })

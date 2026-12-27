@@ -50,6 +50,7 @@ const expectedSequences = [
   'paywall',
   'modal_block',
   'release',
+  'taken_over',
   'retry',
   'cancellation',
   'cancellation_while_blocked',
@@ -550,6 +551,17 @@ describe('applyLifecycleV2Event', () => {
     }
     expect(projection.openTurnIds).toEqual(['t-1'])
     expect(projection.state).toBe('blocked_released_session')
+  })
+
+  test('session_taken_over derives its own blocked state', () => {
+    const id = { ...base, sessionId: 's-1' }
+    const projection = reduceLifecycleV2([
+      { ...id, type: 'session_started', cwd: '/repo' },
+      { ...id, seq: 2, type: 'session_ready' },
+      { ...id, seq: 3, type: 'session_taken_over' },
+    ])
+    expect(projection.admissionBlocker).toBe('session_taken_over')
+    expect(projection.state).toBe('blocked_session_taken_over')
   })
 
   test('state_changed is never a fact input', () => {
