@@ -50,6 +50,12 @@ export interface LifecycleV2Authority {
   /** Publishes one fact. Returns false when ignored (invalid, duplicate, ended). */
   publish(draft: LifecycleV2Draft): boolean
   subscribe(listener: LifecycleV2Listener): () => void
+  /**
+   * Registers the listener and returns the snapshot in the same synchronous
+   * call, so no event can slip between the snapshot and the subscription.
+   * The listener receives only events after the returned snapshot's seq.
+   */
+  subscribeWithSnapshot(listener: LifecycleV2Listener): LifecycleV2Snapshot
   snapshot(): LifecycleV2Snapshot
   isEnded(): boolean
 }
@@ -65,6 +71,9 @@ export function createLifecycleV2Authority(
   options: LifecycleV2AuthorityOptions,
 ): LifecycleV2Authority {
   const { sessionId } = options
+  if (typeof sessionId !== 'string' || sessionId.length === 0) {
+    throw new Error('lifecycle v2 authority requires a non-empty sessionId')
+  }
   const now = options.now ?? (() => Date.now())
   const listeners = new Set<LifecycleV2Listener>()
   if (options.sink) listeners.add(options.sink)
@@ -213,6 +222,8 @@ export function createLifecycleV2Authority(
         return true
       default:
         if (ADMISSION_BLOCKERS.has(draft.type)) {
+          // A blocker before session_ready would reach no projected state.
+          if (!projection.ready) return false
           // One active admission blocker at a time; a second failure while one
           // modal is up must not emit another blocker.
           if (projection.admissionBlocker !== null) return false
@@ -228,6 +239,10 @@ export function createLifecycleV2Authority(
     subscribe(listener) {
       listeners.add(listener)
       return () => listeners.delete(listener)
+    },
+    subscribeWithSnapshot(listener) {
+      listeners.add(listener)
+      return lifecycleV2Snapshot(projection, seq)
     },
     snapshot() {
       return lifecycleV2Snapshot(projection, seq)

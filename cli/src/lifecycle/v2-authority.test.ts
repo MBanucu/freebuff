@@ -116,7 +116,7 @@ describe('lifecycle v2 authority', () => {
     expect(validateLifecycleV2Stream(events).ok).toBe(true)
   })
 
-  test('same turnId is kept across queueing and retry attempts', () => {
+  test('same turnId is kept across queueing, requeue-before-start and duplicates', () => {
     const events: LifecycleV2Event[] = []
     const authority = createLifecycleV2Authority({
       sessionId: 's-1',
@@ -131,6 +131,10 @@ describe('lifecycle v2 authority', () => {
     expect(authority.publish({ type: 'prompt_queued', turnId: 'turn-a' })).toBe(
       true,
     )
+    // A requeue before start keeps the same turnId and does not re-accept it.
+    expect(
+      authority.publish({ type: 'prompt_accepted', turnId: 'turn-a' }),
+    ).toBe(false)
     expect(authority.publish({ type: 'prompt_queued', turnId: 'turn-a' })).toBe(
       false,
     )
@@ -255,6 +259,63 @@ describe('lifecycle v2 authority', () => {
     expect(authority.publish({ type: 'released_session' })).toBe(true)
     expect(authority.snapshot().state).toBe('blocked')
     expect(validateLifecycleV2Stream(events).ok).toBe(true)
+  })
+
+  test('rejects admission blockers before session_ready', () => {
+    const events: LifecycleV2Event[] = []
+    const authority = createLifecycleV2Authority({
+      sessionId: 's-1',
+      sink: (event) => events.push(event),
+      now: makeClock(),
+    })
+    authority.publish({ type: 'session_started', cwd: '/repo' })
+    expect(authority.publish({ type: 'hours_paywall' })).toBe(false)
+    expect(events.map((event) => event.type)).toEqual(['session_started'])
+    expect(authority.publish({ type: 'session_ready' })).toBe(true)
+    expect(authority.publish({ type: 'hours_paywall' })).toBe(true)
+    expect(authority.snapshot().state).toBe('blocked')
+    expect(validateLifecycleV2Stream(events).ok).toBe(true)
+  })
+
+  test('rejects an empty sessionId at construction', () => {
+    expect(() => createLifecycleV2Authority({ sessionId: '' })).toThrow(
+      'non-empty sessionId',
+    )
+  })
+
+  test('a late subscriber gets an atomic snapshot and only newer events', () => {
+    const events: LifecycleV2Event[] = []
+    const authority = createLifecycleV2Authority({
+      sessionId: 's-1',
+      sink: (event) => events.push(event),
+      now: makeClock(),
+    })
+    authority.publish({ type: 'session_started', cwd: '/repo' })
+    authority.publish({ type: 'session_ready' })
+    authority.publish({ type: 'prompt_accepted', turnId: 't-1' })
+    authority.publish({ type: 'turn_started', turnId: 't-1' })
+    const late: LifecycleV2Event[] = []
+    const snapshot = authority.subscribeWithSnapshot((event) =>
+      late.push(event),
+    )
+    expect(snapshot).toEqual({
+      type: 'lifecycle_snapshot',
+      schema_version: 2,
+      seq: events[events.length - 1]!.seq,
+      sessionId: 's-1',
+      state: 'working',
+    })
+    authority.publish({
+      type: 'turn_completed',
+      turnId: 't-1',
+      outcome: 'done',
+    })
+    authority.publish({ type: 'session_ended', reason: 'user_exit' })
+    expect(late.length).toBeGreaterThan(0)
+    expect(late[0]!.seq).toBe(snapshot.seq + 1)
+    expect(late).toEqual(events.slice(snapshot.seq))
+    const combined = [...events.slice(0, snapshot.seq), ...late]
+    expect(validateLifecycleV2Stream(combined).ok).toBe(true)
   })
 
   test('subscribe receives events and unsubscribe stops delivery', () => {

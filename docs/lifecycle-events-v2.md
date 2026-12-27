@@ -63,11 +63,15 @@ A stream carries exactly one `sessionId`. A new session is a new stream.
 `cli/src/lifecycle/v2-authority.ts` is the single writer for one session: it
 assigns `seq`/`ts`, checks incremental invariants, ignores duplicate publishes
 by event identity, appends at most one `state_changed` right after a changing
-fact, and emits a snapshot for late subscribers. On `session_ended` it first
-completes every open or queued turn as `cancelled`, then emits `session_ended`
-as the final event. It is idempotent, allows only one active admission blocker
-at a time, and ignores a second `session_started` so a transport reconnect
-never restarts the stream.
+fact, and requires a non-empty `sessionId` at construction.
+`subscribeWithSnapshot(listener)` is the atomic late-subscriber path: it
+registers the listener and returns the snapshot in one synchronous call, and
+the listener receives only events after `snapshot.seq`. On `session_ended` it
+first completes every open or queued turn as `cancelled`, then emits
+`session_ended` as the final event. It is idempotent, allows only one active
+admission blocker at a time (blockers before `session_ready` are ignored), and
+ignores a second `session_started` so a transport reconnect never restarts the
+stream.
 
 Rules:
 
@@ -130,7 +134,8 @@ A late or reconnecting subscriber receives:
 
 `seq` is the last sequence number included in the projection. The subscriber
 resumes from `seq + 1` and ignores any event already covered. A snapshot is
-built with `lifecycleV2Snapshot(projection, seq)`.
+built with `lifecycleV2Snapshot(projection, seq)` and delivered atomically with
+the subscription through `authority.subscribeWithSnapshot(listener)`.
 
 ## Compatibility and rollout
 
