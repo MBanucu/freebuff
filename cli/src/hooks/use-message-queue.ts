@@ -2,6 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { noteAdQueuedCount } from '../ads/ad-signals'
 import { mintTurnId, resolveTurnId } from '../lifecycle/turn-id'
+import {
+  publishPromptAccepted,
+  publishPromptQueued,
+  publishQueuedTurnCancelled,
+} from '../lifecycle/turn-events'
 import { MAX_PENDING_WAKES, recentKills } from '../utils/background-wake'
 import { logger } from '../utils/logger'
 
@@ -102,6 +107,16 @@ export const useMessageQueue = (
     setQueuedMessages(next)
   }, [])
 
+  const markWaitingPromptsQueued = (messages: QueuedMessage[]) => {
+    for (const message of messages) publishPromptQueued(message.turnId)
+  }
+
+  const cancelDroppedPrompts = (messages: QueuedMessage[]) => {
+    for (const message of messages) {
+      publishQueuedTurnCancelled(message.turnId)
+    }
+  }
+
   const writeWakes = useCallback((next: PendingWake[]) => {
     pendingWakesRef.current = next
     setWakesRevision((revision) => revision + 1)
@@ -154,6 +169,7 @@ export const useMessageQueue = (
 
     // Check if user has explicitly paused the queue
     if (isQueuePausedRef.current) {
+      markWaitingPromptsQueued(queuedList)
       logger.debug(
         { queueLength },
         '[message-queue] Queue blocked: user paused',
@@ -168,13 +184,16 @@ export const useMessageQueue = (
     // persist for the whole hold, and this path re-runs on every render —
     // the transition is logged once by the caller instead.
     if (sendBlocked) {
+      markWaitingPromptsQueued(queuedList)
       return
     }
 
     if (!canProcessQueue) {
+      markWaitingPromptsQueued(queuedList)
       return
     }
     if (streamStatus !== 'idle') {
+      markWaitingPromptsQueued(queuedList)
       logger.debug(
         { queueLength, streamStatus },
         '[message-queue] Queue blocked: stream not idle',
@@ -182,6 +201,7 @@ export const useMessageQueue = (
       return
     }
     if (streamMessageIdRef.current) {
+      markWaitingPromptsQueued(queuedList)
       logger.debug(
         { queueLength, streamMessageId: streamMessageIdRef.current },
         '[message-queue] Queue blocked: streamMessageId set',
@@ -189,6 +209,7 @@ export const useMessageQueue = (
       return
     }
     if (isChainInProgressRef.current) {
+      markWaitingPromptsQueued(queuedList)
       logger.debug(
         { queueLength, isChainInProgress: isChainInProgressRef.current },
         '[message-queue] Queue blocked: chain in progress',
@@ -196,6 +217,7 @@ export const useMessageQueue = (
       return
     }
     if (activeAgentStreamsRef.current > 0) {
+      markWaitingPromptsQueued(queuedList)
       logger.debug(
         { queueLength, activeAgentStreams: activeAgentStreamsRef.current },
         '[message-queue] Queue blocked: active agent streams',
@@ -204,6 +226,7 @@ export const useMessageQueue = (
     }
 
     if (isProcessingQueueRef.current) {
+      markWaitingPromptsQueued(queuedList)
       logger.debug(
         { queueLength },
         '[message-queue] Queue blocked: already processing',
@@ -345,6 +368,7 @@ export const useMessageQueue = (
         content: message,
         attachments,
       }
+      publishPromptAccepted(queuedMessage.turnId)
       writeQueue([...queuedMessagesRef.current, queuedMessage])
     },
     [writeQueue],
@@ -411,9 +435,11 @@ export const useMessageQueue = (
   const removeQueuedMessage = useCallback(
     (id: string): boolean => {
       const current = queuedMessagesRef.current
+      const removed = current.filter((message) => message.id === id)
       const next = current.filter((message) => message.id !== id)
       if (next.length === current.length) return false
 
+      cancelDroppedPrompts(removed)
       writeQueue(next)
       return true
     },
@@ -427,13 +453,17 @@ export const useMessageQueue = (
     (content: string): number => {
       const refused = content.trim()
       const current = queuedMessagesRef.current
+      const dropped = current.filter(
+        (message) => message.content.trim() === refused,
+      )
       const next = current.filter(
         (message) => message.content.trim() !== refused,
       )
       if (next.length === current.length) return 0
 
+      cancelDroppedPrompts(dropped)
       writeQueue(next)
-      return current.length - next.length
+      return dropped.length
     },
     [writeQueue],
   )
@@ -478,6 +508,7 @@ export const useMessageQueue = (
 
   const clearQueue = useCallback(() => {
     const current = queuedMessagesRef.current
+    cancelDroppedPrompts(current)
     writeQueue([])
     return current
   }, [writeQueue])
@@ -486,6 +517,7 @@ export const useMessageQueue = (
    * Ctrl-C action), this also removes paused/processing bookkeeping so a
    * same-provider /new cannot inherit a phantom paused queue. */
   const discardQueue = useCallback(() => {
+    cancelDroppedPrompts(queuedMessagesRef.current)
     writeQueue([])
     writeWakes([])
     interruptHoldRef.current = false

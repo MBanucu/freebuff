@@ -8,6 +8,7 @@ import {
   isCloudCompactPrompt,
 } from '@codebuff/common/desktop-cloud/compact'
 import { resolveTurnId } from '../lifecycle/turn-id'
+import { publishPromptAccepted } from '../lifecycle/turn-events'
 import { capturePendingAttachments } from '../utils/pending-attachments'
 import { getSystemMessage } from '../utils/message-history'
 import { randomUUID } from 'node:crypto'
@@ -343,6 +344,9 @@ export const useSendMessage = ({
       // Mint before any await: a queued message brings its accepted turnId;
       // a direct send gets one new id at send entry.
       const turnId = resolveTurnId(providedTurnId)
+      // A direct user send accepts here; a queued prompt was already accepted
+      // at addToQueue and requeue keeps the same id, so this is a no-op for it.
+      if (!sponsored && !wake) publishPromptAccepted(turnId)
       // CRITICAL: Set chain in progress immediately (synchronously) before any async work.
       // This ensures the router can detect that we're busy and queue subsequent messages.
       // Set the ref directly first to guarantee immediate visibility to other code paths,
