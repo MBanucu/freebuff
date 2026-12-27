@@ -38,6 +38,8 @@ export type WakeSend = {
 export type SendMessageFn = (params: {
   content: string
   agentMode: AgentMode
+  /** Lifecycle turn id; minted at queue acceptance and kept across requeue. */
+  turnId?: string
   postUserMessage?: PostUserMessageFn
   attachments?: PendingAttachment[]
   sponsored?: SponsoredSend

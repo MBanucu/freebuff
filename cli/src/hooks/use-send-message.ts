@@ -7,6 +7,7 @@ import {
   compactOutcome,
   isCloudCompactPrompt,
 } from '@codebuff/common/desktop-cloud/compact'
+import { resolveTurnId } from '../lifecycle/turn-id'
 import { capturePendingAttachments } from '../utils/pending-attachments'
 import { getSystemMessage } from '../utils/message-history'
 import { randomUUID } from 'node:crypto'
@@ -109,7 +110,6 @@ import {
 
 import type { MessageContent, RunState } from '@codebuff/sdk'
 
-
 interface UseSendMessageOptions {
   inputRef: React.MutableRefObject<any>
   activeSubagentsRef: React.MutableRefObject<Set<string>>
@@ -132,6 +132,7 @@ interface UseSendMessageOptions {
   requeueMessageAtFront?: (message: {
     content: string
     attachments: PendingAttachment[]
+    turnId?: string
   }) => void
   /** Pause the queue. Used when requeueing an undelivered steering message
    *  after a user interrupt, so the held text doesn't auto-start a new turn
@@ -150,7 +151,6 @@ interface UseSendMessageOptions {
   /** Dependency injection seam for component-level run lifecycle tests. */
   getClient?: typeof getCodebuffClient
 }
-
 
 // Respect bash context, but avoid sending empty prompts when only images are attached.
 const buildPromptWithContext = (
@@ -266,9 +266,7 @@ export const useSendMessage = ({
           const first = messages.find((m) => m.variant === 'user')
           const title = readChatTitle(resolveCurrentChatDir())
           if (first && title) {
-            useChatStore
-              .getState()
-              .setChatTitle({ messageId: first.id, title })
+            useChatStore.getState().setChatTitle({ messageId: first.id, title })
           }
         }
       }
@@ -338,9 +336,13 @@ export const useSendMessage = ({
       agentMode,
       postUserMessage,
       attachments,
+      turnId: providedTurnId,
       sponsored,
       wake,
     }) => {
+      // Mint before any await: a queued message brings its accepted turnId;
+      // a direct send gets one new id at send entry.
+      const turnId = resolveTurnId(providedTurnId)
       // CRITICAL: Set chain in progress immediately (synchronously) before any async work.
       // This ensures the router can detect that we're busy and queue subsequent messages.
       // Set the ref directly first to guarantee immediate visibility to other code paths,
@@ -375,6 +377,7 @@ export const useSendMessage = ({
           requeueMessageAtFront?.({
             content,
             attachments: attachments ?? capturePendingAttachments(),
+            turnId,
           })
         }
         resetEarlyReturnState({
@@ -946,119 +949,127 @@ export const useSendMessage = ({
           customToolDefinitions: plan.customToolDefinitions,
           overrideTools: plan.overrideTools,
         })
-        const buildRunConfig = () => sponsored
-          ? sponsoredRunConfig(sponsored.plan, effectivePrompt, null)
-          : createRunConfig({
-              logger,
-              agent: resolvedAgent,
-              prompt: effectivePrompt,
-              content: messageContent,
-              // A persisted run has a non-secret source pin. Never resume its
-              // transcript after switching to Freebuff or another BYOK revision.
-              previousRunState: previousRunStateForTurn,
-              agentDefinitions,
-              eventHandlerState,
-              observeEvent: (event) => {
-                runFunnel.event(event)
-                runReads.event(event)
-                runKills.event(event)
-              },
-              observeChunk: (chunk) => runFunnel.chunk(chunk),
-              signal: abortController.signal,
-              // BYOK never enters the Freebuff free-mode admission or budget path.
-              costMode: byok ? 'normal' : AGENT_MODE_TO_COST_MODE[agentMode],
-              ...(byok ? { byok } : {}),
-              extraCodebuffMetadata:
-                !byok && freebuffInstanceId
-                  ? {
-                      ...freebuffSessionMetadata(freebuffInstanceId),
-                      ...(freebuffReasoningEffort
-                        ? { freebuff_reasoning_effort: freebuffReasoningEffort }
-                        : {}),
-                      ...clientDescriptorMetadata(content),
-                    }
-                  : undefined,
-              onStateSnapshot: (snapshot) => {
-                const pinnedSnapshot = pinByokConnection(snapshot, selectedByok)
-                if (abortController.signal.aborted) return
-                latestRunStateSnapshot = pinnedSnapshot
-                runSnapshotReceived = true
-                // Don't persist once the run is aborted or the user has switched
-                // chats: the store's messages then belong to a different
-                // conversation, and checkpointing them into this run's directory
-                // would overwrite that chat's transcript with foreign (possibly
-                // empty) state — the chat would then be hidden from /history.
-                if (abortController.signal.aborted || !runChatIsCurrent()) {
-                  return
-                }
-                previousRunStateRef.current = pinnedSnapshot
-                // Persist asynchronously and coalescing: the periodic snapshot
-                // fires ~every 5s at step boundaries, and a synchronous save of the
-                // (growing) transcript on the render/input thread is what stalls
-                // long sessions. The authoritative synchronous saves below still
-                // capture the final state.
-                scheduleCheckpointSave(
-                  pinnedSnapshot,
-                  useChatStore.getState().messages,
-                  runChatDir,
-                )
-              },
-              // Usually arrives after the run returned. Only while this run's
-              // state is still the chat's latest: a newer turn has the
-              // summary in memory and saves it itself.
-              onCompactionStart: () => {
-                compactRun.started = true
-              },
-              onCompaction: () => {
-                compactRun.compacted = true
-              },
-              onCompactionSummary: (summary) => {
-                const saved = adoptedRunState
-                if (
-                  !saved ||
-                  previousRunStateRef.current !== saved ||
-                  !runChatIsCurrent()
-                )
-                  return
-                const patched = withCompactionSummary(saved, summary)
-                if (!patched) return
-                adoptedRunState = patched
-                previousRunStateRef.current = patched
-                setRunState(patched)
-                saveChatState(
-                  patched,
-                  useChatStore.getState().messages,
-                  runChatDir,
-                )
-              },
-              promptIsContinuation: wake ? true : undefined,
-              onBackgroundCommandExit:
-                !shouldUseByok &&
-                onBackgroundWake &&
-                freebuffBackgroundWakes()
-                  ? (exit) => {
-                      seenExits.exited(exit)
-                      onBackgroundWake({
-                        exit,
-                        isCurrent: () =>
-                          runChatIsCurrent() && getChatEpoch() === runChatEpoch,
-                        isSeen: () => seenExits.saw(exit),
-                      })
-                    }
-                  : undefined,
-              // Mid-turn steering: the agent loop calls this at each step
-              // boundary; texts pushed by the router since the last boundary are
-              // injected into the running turn as user prompts. The transcript
-              // bubble was already echoed at push time (router), so this only
-              // hands over the texts. Returning [] on abort leaves the entries
-              // in the buffer for the leftover handling below.
-              drainSteeringMessages: () => {
-                if (abortController.signal.aborted) return []
-                return drainSteeringBuffer(runOwnerId).map(
-                  (entry) => entry.text,
-                )
-              },
-            })
+        const buildRunConfig = () =>
+          sponsored
+            ? sponsoredRunConfig(sponsored.plan, effectivePrompt, null)
+            : createRunConfig({
+                logger,
+                agent: resolvedAgent,
+                prompt: effectivePrompt,
+                content: messageContent,
+                // A persisted run has a non-secret source pin. Never resume its
+                // transcript after switching to Freebuff or another BYOK revision.
+                previousRunState: previousRunStateForTurn,
+                agentDefinitions,
+                eventHandlerState,
+                observeEvent: (event) => {
+                  runFunnel.event(event)
+                  runReads.event(event)
+                  runKills.event(event)
+                },
+                observeChunk: (chunk) => runFunnel.chunk(chunk),
+                signal: abortController.signal,
+                // BYOK never enters the Freebuff free-mode admission or budget path.
+                costMode: byok ? 'normal' : AGENT_MODE_TO_COST_MODE[agentMode],
+                ...(byok ? { byok } : {}),
+                extraCodebuffMetadata:
+                  !byok && freebuffInstanceId
+                    ? {
+                        ...freebuffSessionMetadata(freebuffInstanceId),
+                        ...(freebuffReasoningEffort
+                          ? {
+                              freebuff_reasoning_effort:
+                                freebuffReasoningEffort,
+                            }
+                          : {}),
+                        ...clientDescriptorMetadata(content),
+                      }
+                    : undefined,
+                onStateSnapshot: (snapshot) => {
+                  const pinnedSnapshot = pinByokConnection(
+                    snapshot,
+                    selectedByok,
+                  )
+                  if (abortController.signal.aborted) return
+                  latestRunStateSnapshot = pinnedSnapshot
+                  runSnapshotReceived = true
+                  // Don't persist once the run is aborted or the user has switched
+                  // chats: the store's messages then belong to a different
+                  // conversation, and checkpointing them into this run's directory
+                  // would overwrite that chat's transcript with foreign (possibly
+                  // empty) state — the chat would then be hidden from /history.
+                  if (abortController.signal.aborted || !runChatIsCurrent()) {
+                    return
+                  }
+                  previousRunStateRef.current = pinnedSnapshot
+                  // Persist asynchronously and coalescing: the periodic snapshot
+                  // fires ~every 5s at step boundaries, and a synchronous save of the
+                  // (growing) transcript on the render/input thread is what stalls
+                  // long sessions. The authoritative synchronous saves below still
+                  // capture the final state.
+                  scheduleCheckpointSave(
+                    pinnedSnapshot,
+                    useChatStore.getState().messages,
+                    runChatDir,
+                  )
+                },
+                // Usually arrives after the run returned. Only while this run's
+                // state is still the chat's latest: a newer turn has the
+                // summary in memory and saves it itself.
+                onCompactionStart: () => {
+                  compactRun.started = true
+                },
+                onCompaction: () => {
+                  compactRun.compacted = true
+                },
+                onCompactionSummary: (summary) => {
+                  const saved = adoptedRunState
+                  if (
+                    !saved ||
+                    previousRunStateRef.current !== saved ||
+                    !runChatIsCurrent()
+                  )
+                    return
+                  const patched = withCompactionSummary(saved, summary)
+                  if (!patched) return
+                  adoptedRunState = patched
+                  previousRunStateRef.current = patched
+                  setRunState(patched)
+                  saveChatState(
+                    patched,
+                    useChatStore.getState().messages,
+                    runChatDir,
+                  )
+                },
+                promptIsContinuation: wake ? true : undefined,
+                onBackgroundCommandExit:
+                  !shouldUseByok &&
+                  onBackgroundWake &&
+                  freebuffBackgroundWakes()
+                    ? (exit) => {
+                        seenExits.exited(exit)
+                        onBackgroundWake({
+                          exit,
+                          isCurrent: () =>
+                            runChatIsCurrent() &&
+                            getChatEpoch() === runChatEpoch,
+                          isSeen: () => seenExits.saw(exit),
+                        })
+                      }
+                    : undefined,
+                // Mid-turn steering: the agent loop calls this at each step
+                // boundary; texts pushed by the router since the last boundary are
+                // injected into the running turn as user prompts. The transcript
+                // bubble was already echoed at push time (router), so this only
+                // hands over the texts. Returning [] on abort leaves the entries
+                // in the buffer for the leftover handling below.
+                drainSteeringMessages: () => {
+                  if (abortController.signal.aborted) return []
+                  return drainSteeringBuffer(runOwnerId).map(
+                    (entry) => entry.text,
+                  )
+                },
+              })
 
         funnelDetails.model = shouldUseByok
           ? 'byok'

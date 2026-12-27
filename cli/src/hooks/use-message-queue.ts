@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { noteAdQueuedCount } from '../ads/ad-signals'
+import { mintTurnId, resolveTurnId } from '../lifecycle/turn-id'
 import { MAX_PENDING_WAKES, recentKills } from '../utils/background-wake'
 import { logger } from '../utils/logger'
 
@@ -15,8 +16,15 @@ export type QueuedMessage = {
   /** Stable across edits and reorders so the queue editor can address a row
    *  by identity rather than by a position that shifts underneath it. */
   id: string
+  /** Lifecycle turn id, minted once at acceptance and kept across requeue. */
+  turnId: string
   content: string
   attachments: PendingAttachment[]
+}
+
+/** A message put back at the front of the queue; keeps its turnId if known. */
+export type RequeueMessage = Omit<QueuedMessage, 'id' | 'turnId'> & {
+  turnId?: string
 }
 
 const newQueueId = () => crypto.randomUUID()
@@ -331,8 +339,9 @@ export const useMessageQueue = (
 
   const addToQueue = useCallback(
     (message: string, attachments: PendingAttachment[] = []) => {
-      const queuedMessage = {
+      const queuedMessage: QueuedMessage = {
         id: newQueueId(),
+        turnId: mintTurnId(),
         content: message,
         attachments,
       }
@@ -369,9 +378,10 @@ export const useMessageQueue = (
    *  dequeue and run start) so the message keeps its place instead of being
    *  consumed. */
   const addToQueueFront = useCallback(
-    (message: Omit<QueuedMessage, 'id'>) => {
+    (message: RequeueMessage) => {
+      const { turnId, ...rest } = message
       writeQueue([
-        { ...message, id: newQueueId() },
+        { ...rest, id: newQueueId(), turnId: resolveTurnId(turnId) },
         ...queuedMessagesRef.current,
       ])
     },

@@ -25,6 +25,7 @@ import { holdsLiveFreebuffSlot } from '../utils/freebuff-session-api'
 import {
   useMessageQueue,
   type QueuedMessage,
+  type RequeueMessage,
   type StreamStatus,
 } from '../hooks/use-message-queue'
 import { useSendMessage } from '../hooks/use-send-message'
@@ -73,7 +74,7 @@ export interface ChatRuntime {
   queuePaused: boolean
   streamMessageIdRef: MutableRefObject<string | null>
   addToQueue: (message: string, attachments?: PendingAttachment[]) => void
-  addToQueueFront: (message: Omit<QueuedMessage, 'id'>) => void
+  addToQueueFront: (message: RequeueMessage) => void
   editQueuedMessage: (id: string, content: string) => boolean
   removeQueuedMessage: (id: string) => boolean
   moveQueuedMessage: (id: string, toIndex: number) => boolean
@@ -178,6 +179,7 @@ export const ChatRuntimeProvider = ({
         content: message.content,
         agentMode,
         attachments: message.attachments,
+        turnId: message.turnId,
       }) ?? Promise.resolve(),
     isChainInProgressRef,
     activeAgentStreamsRef,

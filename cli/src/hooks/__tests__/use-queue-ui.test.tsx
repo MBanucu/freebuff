@@ -9,6 +9,7 @@ import type { QueuedMessage } from '../use-message-queue'
 
 const message = (content: string): QueuedMessage => ({
   id: content,
+  turnId: `turn-${content}`,
   content,
   attachments: [],
 })
@@ -21,8 +22,10 @@ const titleFor = async (params: {
 }) => {
   let title: string | undefined
   const Harness = () => {
-    title = useQueueUi({ ...params, separatorWidth: params.terminalWidth })
-      .inputBoxTitle
+    title = useQueueUi({
+      ...params,
+      separatorWidth: params.terminalWidth,
+    }).inputBoxTitle
     return <text>x</text>
   }
 
