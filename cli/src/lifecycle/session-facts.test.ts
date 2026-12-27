@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 
+import { syncAdmissionBlocker } from './admission-blockers'
 import { createSessionFactsWire } from './session-facts'
 import {
   publishPromptAccepted,
@@ -123,6 +124,68 @@ describe('v2 session facts', () => {
     expect(types(secondStream)).toContain('session_ready')
     expect(validateLifecycleV2Stream(firstStream).ok).toBe(true)
     expect(validateLifecycleV2Stream(secondStream).ok).toBe(true)
+  })
+
+  test('released-session modal after a status end keeps a blocked stream then ends with session_released', () => {
+    const events: LifecycleV2Event[] = []
+    const wire = createSessionFactsWire({
+      sink: (event) => events.push(event),
+      now: clock(),
+    })
+    const base = {
+      sessionId: 's-1',
+      chatSurfaceActive: true,
+      cwd: '/repo',
+    }
+
+    // Ready, active v2 session, then the poll ends it with no reason.
+    wire.observe({ ...base, status: undefined })
+    wire.observe({ ...base, status: 'active' })
+    wire.observe({ ...base, status: 'ended' })
+    expect(events.at(-1)).toMatchObject({
+      type: 'session_ended',
+      reason: 'status: ended',
+    })
+    expect(wire.isActive()).toBe(false)
+    expect(validateLifecycleV2Stream(events).ok).toBe(true)
+
+    // The next admission returns purchase_claim_released: the modal opens a
+    // fresh stream that stays blocked through the modal.
+    const releaseStart = events.length
+    wire.observe({ ...base, status: 'none', releasedSession: true })
+    const blocker = syncAdmissionBlocker(null, 'purchase_claim_released')
+    expect(blocker).toEqual({ type: 'released_session' })
+    const modalEvents = events.slice(releaseStart)
+    expect(modalEvents.map((event) => event.type)).toEqual([
+      'session_started',
+      'session_ready',
+      'state_changed',
+      'released_session',
+      'state_changed',
+    ])
+    expect(modalEvents.at(-1)).toMatchObject({
+      type: 'state_changed',
+      state: 'blocked',
+    })
+    expect(wire.isActive()).toBe(true)
+    expect(validateLifecycleV2Stream(modalEvents).ok).toBe(true)
+
+    // Modal dismissed/retried: the stream ends terminally with session_released.
+    wire.observe({ ...base, status: 'none', releasedSession: false })
+    expect(syncAdmissionBlocker(blocker, undefined)).toBeNull()
+    const releaseStream = events.slice(releaseStart)
+    expect(releaseStream.at(-1)).toMatchObject({
+      type: 'session_ended',
+      reason: 'session_released',
+    })
+    expect(
+      releaseStream.filter((event) => event.type === 'session_ended'),
+    ).toHaveLength(1)
+    const count = events.length
+    wire.observe({ ...base, status: 'none', releasedSession: false })
+    expect(events.length).toBe(count)
+    expect(wire.isActive()).toBe(false)
+    expect(validateLifecycleV2Stream(releaseStream).ok).toBe(true)
   })
 
   test('unmount ends the active stream once', () => {
