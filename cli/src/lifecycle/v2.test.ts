@@ -24,6 +24,7 @@ interface GoldenSequence {
     seq: number
     sessionId: string
     state: 'idle' | 'working' | 'blocked' | null
+    model?: string
   }
 }
 
@@ -110,6 +111,38 @@ describe('v2 golden fixture', () => {
       )
     },
   )
+
+  test('snapshot carries session_started model only when known', () => {
+    const id = { ...base, sessionId: 's-1' }
+    const withModel = reduceLifecycleV2([
+      { ...id, type: 'session_started', cwd: '/repo', model: 'm-1' },
+      { ...id, seq: 2, type: 'session_ready' },
+      { ...id, seq: 3, type: 'state_changed', state: 'idle' },
+    ])
+    expect(lifecycleV2Snapshot(withModel, 3)).toEqual({
+      type: 'lifecycle_snapshot',
+      schema_version: 2,
+      seq: 3,
+      sessionId: 's-1',
+      state: 'idle',
+      model: 'm-1',
+    })
+
+    const withoutModel = reduceLifecycleV2([
+      { ...id, type: 'session_started', cwd: '/repo' },
+      { ...id, seq: 2, type: 'session_ready' },
+      { ...id, seq: 3, type: 'state_changed', state: 'idle' },
+    ])
+    const snapshot = lifecycleV2Snapshot(withoutModel, 3)
+    expect(snapshot).toEqual({
+      type: 'lifecycle_snapshot',
+      schema_version: 2,
+      seq: 3,
+      sessionId: 's-1',
+      state: 'idle',
+    })
+    expect('model' in snapshot).toBe(false)
+  })
 
   test('a snapshot resumes from seq + 1 without a gap', () => {
     const sequence = fixture.sequences.queueing

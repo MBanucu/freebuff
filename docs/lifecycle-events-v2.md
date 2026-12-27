@@ -1,7 +1,9 @@
 # Lifecycle Events v2 — single ordered fact spine
 
-Status: frozen contract, additive to v1 (`docs/lifecycle-events.md`). No v2
-events are emitted yet; the emit points land in a separate step.
+Status: frozen contract, additive to v1 (`docs/lifecycle-events.md`). Emit
+points are wired; the v2 socket transport is opt-in
+(`FREEBUFF_LIFECYCLE_V2=1`) and the default v1 transport and hello are
+unchanged.
 
 ## Decision record
 
@@ -143,7 +145,8 @@ A late or reconnecting subscriber receives:
   "schema_version": 2,
   "seq": 12,
   "sessionId": "s-1",
-  "state": "idle"
+  "state": "idle",
+  "model": "m-9a7e098cc1"
 }
 ```
 
@@ -151,6 +154,11 @@ A late or reconnecting subscriber receives:
 resumes from `seq + 1` and ignores any event already covered. A snapshot is
 built with `lifecycleV2Snapshot(projection, seq)` and delivered atomically with
 the subscription through `authority.subscribeWithSnapshot(listener)`.
+
+`model` is optional: it is present when the `session_started` fact carried a
+model, and omitted otherwise. It is the model known at session start, so a
+late or reconnecting subscriber can restore the launch model even though
+`session_started` is covered by the snapshot and hello carries no model.
 
 ## Compatibility and rollout
 
@@ -166,8 +174,10 @@ the subscription through `authority.subscribeWithSnapshot(listener)`.
 - Do not enable the opt-in against a consumer that only accepts v1; enable it
   when the v2-capable plugin is deployed.
 - Model changes are v1-only metadata re-reports. They are not carried over the
-  v2 opt-in stream: `session_started` appears once with the model known at
-  session start, and a later model switch does not emit another v2 fact.
+  v2 opt-in stream: `session_started` records the model known at session start
+  and the snapshot repeats that optional `model` for late or reconnecting
+  subscribers; a later model switch does not emit another v2 fact or change
+  the snapshot model.
 - Turn-blocker coverage is partial: only `question` is emitted today (from the
   ask-user bridge). The CLI has no truthful permission/tool-approval or
   login/auth prompt surface during a started turn, so `permission` and `auth`
@@ -181,9 +191,10 @@ the subscription through `authority.subscribeWithSnapshot(listener)`.
 ## Golden fixtures
 
 `cli/src/lifecycle/fixtures/lifecycle-v2.golden.json` is the versioned fixture
-file (`schema_version: 2`, `fixture_revision: 3`, `checksum: "sha256:..."`).
+file (`schema_version: 2`, `fixture_revision: 4`, `checksum: "sha256:..."`).
 It contains these sequences with full v2 events, `expected_final_state` and
-`final_snapshot`:
+`final_snapshot` (including the optional `model` in
+`cancellation_while_blocked`, whose `session_started` carries one):
 
 - `queueing`
 - `paywall`
