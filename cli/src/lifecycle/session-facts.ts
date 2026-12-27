@@ -54,6 +54,10 @@ export function createSessionFactsWire(
   let prevStatus: string | undefined
   // True while the active stream belongs to the post-end released modal.
   let releasedStream = false
+  // True while the active stream belongs to a post-end superseded notice.
+  let takenOverStream = false
+  // True when this stream published session_taken_over from the status.
+  let supersededNoticed = false
 
   const startStream = (sessionId: string, input: SessionFactsInput) => {
     startLifecycleV2Session(sessionId, { sink: options.sink, now: options.now })
@@ -61,6 +65,8 @@ export function createSessionFactsWire(
     endedSessionId = undefined
     ready = false
     releasedStream = false
+    takenOverStream = false
+    supersededNoticed = false
     publishLifecycleV2({
       type: 'session_started',
       cwd: input.cwd,
@@ -74,6 +80,24 @@ export function createSessionFactsWire(
       const { sessionId, status } = input
       const previousStatus = prevStatus
       prevStatus = status
+
+      // A post-end superseded notice stream ends when the status changes or
+      // the chat switches; a fresh stream starts below for the new state.
+      if (
+        takenOverStream &&
+        activeSessionId !== undefined &&
+        (status !== 'superseded' ||
+          (sessionId !== undefined && activeSessionId !== sessionId))
+      ) {
+        const ended = activeSessionId
+        endLifecycleV2Session('status_other', 'superseded')
+        options.transport?.close()
+        activeSessionId = undefined
+        endedSessionId = ended
+        ready = false
+        takenOverStream = false
+        supersededNoticed = false
+      }
 
       // A different chat session starts a new stream; the session authority
       // ends the previous stream first when one is still active.
@@ -94,6 +118,12 @@ export function createSessionFactsWire(
         activeSessionId !== undefined
       ) {
         const ended = activeSessionId
+        // Another CLI rotated our instance id: report the known takeover on
+        // the open stream before the stream ends. The authority ignores this
+        // when a gate already published the same blocker.
+        if (status === 'superseded') {
+          publishLifecycleV2({ type: 'session_taken_over' })
+        }
         const end = sessionEndReasonForStatus(status)
         endLifecycleV2Session(end.reason, end.status)
         options.transport?.close()
@@ -101,6 +131,8 @@ export function createSessionFactsWire(
         endedSessionId = ended
         ready = false
         releasedStream = false
+        takenOverStream = false
+        supersededNoticed = false
       }
 
       // The poll already ended the stream, then the next admission returned
@@ -115,6 +147,19 @@ export function createSessionFactsWire(
         releasedStream = true
       }
 
+      // The earlier stream ended, then the session became superseded (for
+      // example a takeover gate on an ended session). Open a fresh stream so
+      // the superseded notice reaches the wire without a prior active stream.
+      if (
+        status === 'superseded' &&
+        previousStatus !== 'active' &&
+        sessionId &&
+        activeSessionId === undefined
+      ) {
+        startStream(sessionId, input)
+        takenOverStream = true
+      }
+
       if (
         sessionId &&
         activeSessionId === sessionId &&
@@ -123,6 +168,18 @@ export function createSessionFactsWire(
       ) {
         ready = true
         publishLifecycleV2({ type: 'session_ready' })
+      }
+
+      // A superseded status means another instance took over. Emit the blocker
+      // on the ready stream; repeated observations are suppressed by the
+      // authority (and so is a blocker a gate already published).
+      if (status === 'superseded' && activeSessionId !== undefined && ready) {
+        if (publishLifecycleV2({ type: 'session_taken_over' })) {
+          supersededNoticed = true
+        }
+      } else if (status !== 'superseded' && supersededNoticed) {
+        publishLifecycleV2({ type: 'admission_dismissed' })
+        supersededNoticed = false
       }
 
       // The modal was dismissed, retried, or replaced: end its stream.
@@ -149,6 +206,8 @@ export function createSessionFactsWire(
       activeSessionId = undefined
       ready = false
       releasedStream = false
+      takenOverStream = false
+      supersededNoticed = false
     },
 
     isActive() {
