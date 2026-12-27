@@ -149,7 +149,13 @@ export function connectLifecycleV2Transport(
   // Subscribe and snapshot in the same synchronous step (no await between).
   const dispose = authority.subscribe(send)
   const snapshot = authority.snapshot()
-  send(snapshot)
+  try {
+    send(snapshot)
+  } catch (error) {
+    // Detach before rethrowing so a failed snapshot write cannot leak a listener.
+    dispose()
+    throw error
+  }
   return { snapshot, dispose }
 }
 

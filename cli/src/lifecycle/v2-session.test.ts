@@ -255,6 +255,28 @@ describe('shared lifecycle v2 session', () => {
     expect(validateLifecycleV2Stream(events).ok).toBe(true)
   })
 
+  test('a failed snapshot write unsubscribes before rethrowing', () => {
+    startLifecycleV2Session('s-1', { now: clock() })
+    publishLifecycleV2({ type: 'session_started', cwd: '/repo' })
+    publishLifecycleV2({ type: 'session_ready' })
+    const written: string[] = []
+    let failSnapshot = true
+    expect(() =>
+      connectLifecycleV2Transport('s-1', (line) => {
+        written.push(JSON.parse(line).type)
+        if (failSnapshot && JSON.parse(line).type === 'lifecycle_snapshot') {
+          failSnapshot = false
+          throw new Error('socket closed')
+        }
+      }),
+    ).toThrow('socket closed')
+    expect(written).toEqual(['lifecycle_hello', 'lifecycle_snapshot'])
+    // The listener was detached before the error escaped: later events do not
+    // reach the failed transport.
+    publishLifecycleV2({ type: 'prompt_accepted', turnId: 'turn-1' })
+    expect(written).toEqual(['lifecycle_hello', 'lifecycle_snapshot'])
+  })
+
   test('late subscriber through the shared accessor gets snapshot and later events', () => {
     const events: LifecycleV2Event[] = []
     startLifecycleV2Session('s-1', {
