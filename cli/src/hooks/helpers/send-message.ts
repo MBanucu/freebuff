@@ -8,6 +8,10 @@ import {
   refreshFreebuffSession,
 } from '../use-freebuff-session'
 import { noteAdTurnFailure } from '../../ads/ad-signals'
+import {
+  admissionBlockerForGate,
+  publishAdmissionBlocker,
+} from '../../lifecycle/admission-blockers'
 import { getProjectRoot } from '../../project-files'
 import { useChatStore } from '../../state/chat-store'
 import { processBashContext } from '../../utils/bash-context-processor'
@@ -567,6 +571,11 @@ function handleFreebuffGateError(
     isWake?: boolean
   } = {},
 ) {
+  const supersededReason =
+    kind === 'session_superseded'
+      ? getFreebuffSupersededReason(opts.serverMessage)
+      : undefined
+  publishAdmissionBlocker(admissionBlockerForGate(kind, supersededReason))
   switch (kind) {
     case 'session_expired':
     case 'waiting_room_required':
@@ -586,8 +595,8 @@ function handleFreebuffGateError(
         opts.isWake
           ? WAKE_SESSION_ENDED_MESSAGE
           : opts.messageWasDropped
-          ? 'Your free session ended before this message was processed. Send it again after starting a new session.'
-          : 'Your free session ended, so the agent stopped here. Send a message to start a new session and continue.',
+            ? 'Your free session ended before this message was processed. Send it again after starting a new session.'
+            : 'Your free session ended, so the agent stopped here. Send a message to start a new session and continue.',
       )
       // Flip to `ended` instead of auto re-queuing: in-flight agent work can
       // finish under the server-side grace period, and the next send admits a
@@ -607,7 +616,8 @@ function handleFreebuffGateError(
       refreshFreebuffSession().catch(() => {})
       return
     case 'session_superseded': {
-      const reason = getFreebuffSupersededReason(opts.serverMessage)
+      const reason =
+        supersededReason ?? getFreebuffSupersededReason(opts.serverMessage)
       if (reason !== 'taken_over') {
         // A refunded start or an already-closed hour, not another instance:
         // nothing is fighting us for the seat, and restarting Freebuff would
@@ -620,8 +630,8 @@ function handleFreebuffGateError(
           opts.isWake
             ? WAKE_SESSION_ENDED_MESSAGE
             : reason === 'refunded_start'
-            ? `${serverMessage} ${FREEBUFF_REFUNDED_START_HINT}`
-            : serverMessage,
+              ? `${serverMessage} ${FREEBUFF_REFUNDED_START_HINT}`
+              : serverMessage,
         )
         markFreebuffSessionEnded()
         return
@@ -652,7 +662,7 @@ function handleFreebuffGateError(
         opts.isWake
           ? WAKE_TURN_FAILED_MESSAGE
           : opts.serverMessage?.trim() ||
-          'Freebuff could not run this turn on your free session.',
+              'Freebuff could not run this turn on your free session.',
       )
       logger.warn({ kind: unhandled }, 'Unhandled freebuff gate error kind')
       return

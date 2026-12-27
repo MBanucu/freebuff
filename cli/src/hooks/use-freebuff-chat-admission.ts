@@ -4,6 +4,10 @@ import {
   freebucksShortfallLine,
 } from '@codebuff/common/util/freebuff-hours'
 import { formatFreebuffHardBlockedPrivacySignals } from '@codebuff/common/util/freebuff-privacy'
+import {
+  admissionBlockerForStatus,
+  publishAdmissionBlocker,
+} from '../lifecycle/admission-blockers'
 
 import {
   resolveFreebuffModelPickForSession,
@@ -147,6 +151,14 @@ export function useFreebuffChatAdmission(enabled: boolean) {
   const pickerOpen = useFreebuffChatStore((s) => s.pickerOpen)
   const session = useFreebuffSessionStore((s) => s.session)
   const failure = useFreebuffSessionStore((s) => s.failure)
+  const failedStatus =
+    admission?.phase === 'failed' ? admission.status : undefined
+
+  // Report each admission failure/modal as one lifecycle v2 blocker. The
+  // authority ignores a duplicate while one blocker is already active.
+  useEffect(() => {
+    publishAdmissionBlocker(admissionBlockerForStatus(failedStatus))
+  }, [failedStatus])
 
   useEffect(() => {
     if (!enabled || !admission) return

@@ -1,0 +1,132 @@
+import { beforeEach, describe, expect, test } from 'bun:test'
+
+import {
+  admissionBlockerForGate,
+  admissionBlockerForStatus,
+  publishAdmissionBlocker,
+} from './admission-blockers'
+import {
+  publishLifecycleV2,
+  resetLifecycleV2SessionForTests,
+  startLifecycleV2Session,
+} from './v2-session'
+import { validateLifecycleV2Stream, type LifecycleV2Event } from './v2'
+
+const baseTs = 1_766_400_000_000
+
+function clock(): () => number {
+  let tick = 0
+  return () => baseTs + tick++ * 100
+}
+
+function startReadySession(): LifecycleV2Event[] {
+  const events: LifecycleV2Event[] = []
+  startLifecycleV2Session('s-1', {
+    sink: (event) => events.push(event),
+    now: clock(),
+  })
+  publishLifecycleV2({ type: 'session_started', cwd: '/repo' })
+  publishLifecycleV2({ type: 'session_ready' })
+  return events
+}
+
+function types(events: LifecycleV2Event[]): string[] {
+  return events.map((event) => event.type)
+}
+
+beforeEach(() => {
+  resetLifecycleV2SessionForTests()
+})
+
+describe('admission blocker mappings', () => {
+  test('admission UI statuses map to one blocker each', () => {
+    expect(admissionBlockerForStatus('rate_limited')).toEqual({
+      type: 'hours_paywall',
+    })
+    expect(admissionBlockerForStatus('paywall')).toEqual({
+      type: 'hours_paywall',
+    })
+    expect(admissionBlockerForStatus('superseded')).toEqual({
+      type: 'released_session',
+    })
+    expect(admissionBlockerForStatus('session_expired')).toEqual({
+      type: 'session_expired_error',
+    })
+    expect(admissionBlockerForStatus('banned')).toEqual({
+      type: 'admission_error',
+    })
+    expect(admissionBlockerForStatus('start_error')).toEqual({
+      type: 'admission_error',
+    })
+    expect(admissionBlockerForStatus(undefined)).toBeNull()
+  })
+
+  test('gate kinds map session_superseded by reason and skip request-only errors', () => {
+    expect(admissionBlockerForGate('session_expired')).toEqual({
+      type: 'session_expired_error',
+    })
+    expect(admissionBlockerForGate('waiting_room_required')).toEqual({
+      type: 'session_expired_error',
+    })
+    expect(admissionBlockerForGate('session_model_mismatch')).toEqual({
+      type: 'session_expired_error',
+    })
+    expect(admissionBlockerForGate('session_superseded', 'taken_over')).toEqual(
+      {
+        type: 'released_session',
+      },
+    )
+    expect(
+      admissionBlockerForGate('session_superseded', 'refunded_start'),
+    ).toEqual({
+      type: 'session_expired_error',
+    })
+    expect(
+      admissionBlockerForGate('session_superseded', 'session_closed'),
+    ).toEqual({
+      type: 'session_expired_error',
+    })
+    expect(admissionBlockerForGate('waiting_room_queued')).toEqual({
+      type: 'admission_error',
+    })
+    expect(admissionBlockerForGate('model_unavailable')).toBeNull()
+  })
+
+  test('publishing a blocker blocks the projection and a second is ignored', () => {
+    const events = startReadySession()
+    expect(
+      publishAdmissionBlocker(admissionBlockerForStatus('rate_limited')),
+    ).toBe(true)
+    // Second source for the same active modal/failure is ignored by authority.
+    expect(
+      publishAdmissionBlocker(admissionBlockerForGate('session_expired')),
+    ).toBe(false)
+    expect(types(events).filter((type) => type === 'hours_paywall')).toEqual([
+      'hours_paywall',
+    ])
+    expect(
+      types(events).filter((type) => type === 'session_expired_error'),
+    ).toEqual([])
+    expect(
+      events.some(
+        (event) => event.type === 'state_changed' && event.state === 'blocked',
+      ),
+    ).toBe(true)
+    // The next turn clears the blocker.
+    expect(
+      publishLifecycleV2({ type: 'prompt_accepted', turnId: 'turn-1' }),
+    ).toBe(true)
+    expect(validateLifecycleV2Stream(events).ok).toBe(true)
+  })
+
+  test('released-session blocker emits on the stream and validates', () => {
+    const events = startReadySession()
+    expect(
+      publishAdmissionBlocker(
+        admissionBlockerForGate('session_superseded', 'taken_over'),
+      ),
+    ).toBe(true)
+    expect(types(events)).toContain('released_session')
+    expect(validateLifecycleV2Stream(events).ok).toBe(true)
+  })
+})
