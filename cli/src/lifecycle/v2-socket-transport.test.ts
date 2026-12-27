@@ -184,14 +184,14 @@ describe('opt-in v2 socket transport', () => {
     expect(lines[2]?.seq).toBe(2)
     expect(lines[3]?.state).toBe('idle')
     expect(lines[4]?.seq).toBe(4)
-    expect(lines[5]?.state).toBe('blocked')
+    expect(lines[5]?.state).toBe('blocked_released_session')
   })
 
   test('a connect after the stream ended does not attach or retry', async () => {
     startLifecycleV2Session('s-1', { now: clock() })
     publishLifecycleV2({ type: 'session_started', cwd: '/repo' })
     publishLifecycleV2({ type: 'session_ready' })
-    expect(endLifecycleV2Session('user_exit')).toBe(true)
+    expect(endLifecycleV2Session('unmount')).toBe(true)
     const sockets: FakeSocket[] = []
     const transport = createLifecycleV2SocketTransport({
       socketPath: '/tmp/fake-v2.sock',

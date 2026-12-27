@@ -12,6 +12,7 @@ import {
   reduceLifecycleV2,
   validateLifecycleV2Stream,
   type LifecycleV2Event,
+  type V2State,
 } from './v2'
 
 interface GoldenSequence {
@@ -23,7 +24,7 @@ interface GoldenSequence {
     schema_version: 2
     seq: number
     sessionId: string
-    state: 'idle' | 'working' | 'blocked' | null
+    state: V2State | null
     model?: string
   }
 }
@@ -234,13 +235,16 @@ describe('validateLifecycleV2Stream', () => {
     )
     if (!working || working.type !== 'state_changed')
       throw new Error('fixture lacks working')
-    working.state = 'blocked'
+    working.state = 'idle'
     expect(validateLifecycleV2Stream(events).ok).toBe(false)
   })
 
   test('rejects a missing state_changed after a transition', () => {
     const events = cloneEvents(valid).filter(
-      (event) => !(event.type === 'state_changed' && event.state === 'blocked'),
+      (event) =>
+        !(
+          event.type === 'state_changed' && event.state === 'blocked_permission'
+        ),
     )
     events.forEach((event, index) => {
       event.seq = index + 1
@@ -417,7 +421,7 @@ describe('validateLifecycleV2Stream', () => {
         ts: 8,
         sessionId: id,
         type: 'state_changed',
-        state: 'blocked',
+        state: 'blocked_permission',
       },
       {
         schema_version: 2,
@@ -500,7 +504,7 @@ describe('validateLifecycleV2Stream', () => {
         ts: 18,
         sessionId: id,
         type: 'session_ended',
-        reason: 'user_exit',
+        reason: 'unmount',
       },
     ]
     const validation = validateLifecycleV2Stream(events)
@@ -509,7 +513,7 @@ describe('validateLifecycleV2Stream', () => {
     // After resuming t-2, t-1 is still blocked, so the projection is blocked.
     const stillBlocked = reduceLifecycleV2(events.slice(0, 12))
     expect(stillBlocked.blockedTurnIds).toEqual(['t-1'])
-    expect(stillBlocked.state).toBe('blocked')
+    expect(stillBlocked.state).toBe('blocked_permission')
     const bothResumed = reduceLifecycleV2(events.slice(0, 13))
     expect(bothResumed.blockedTurnIds).toEqual([])
     expect(bothResumed.state).toBe('working')
@@ -545,7 +549,7 @@ describe('applyLifecycleV2Event', () => {
       projection = applyLifecycleV2Event(projection, event).projection
     }
     expect(projection.openTurnIds).toEqual(['t-1'])
-    expect(projection.state).toBe('blocked')
+    expect(projection.state).toBe('blocked_released_session')
   })
 
   test('state_changed is never a fact input', () => {

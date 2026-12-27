@@ -21,26 +21,81 @@ export const V2_EVENT_TYPES = [
   'turn_completed',
   'released_session',
   'hours_paywall',
+  'session_expired',
+  'waiting_room_required',
+  'session_model_mismatch',
+  'session_superseded',
+  'waiting_room_queued',
+  'admission_timeout',
+  'admission_server_error',
+  'admission_refused',
+  'admission_failed',
   'admission_error',
-  'session_expired_error',
   'admission_dismissed',
   'state_changed',
 ] as const
 
 export const V2_TURN_BLOCK_KINDS = ['question', 'permission', 'auth'] as const
 export const V2_TURN_OUTCOMES = ['done', 'error', 'cancelled'] as const
-export const V2_STATES = ['idle', 'working', 'blocked'] as const
+
+export const V2_SESSION_END_REASONS = [
+  'status_ended',
+  'status_none',
+  'status_other',
+  'session_released',
+  'session_switched',
+  'unmount',
+] as const
+
+export const V2_PAYWALL_REASONS = ['rate_limited', 'paywall'] as const
+export const V2_SUPERSEDED_REASONS = [
+  'refunded_start',
+  'session_closed',
+] as const
+
+/** Blocked state values: `blocked_<cause>` for each blocker and turn block. */
+export const V2_STATES = [
+  'idle',
+  'working',
+  'blocked_question',
+  'blocked_permission',
+  'blocked_auth',
+  'blocked_released_session',
+  'blocked_hours_paywall',
+  'blocked_session_expired',
+  'blocked_waiting_room_required',
+  'blocked_session_model_mismatch',
+  'blocked_session_superseded',
+  'blocked_waiting_room_queued',
+  'blocked_admission_timeout',
+  'blocked_admission_server_error',
+  'blocked_admission_refused',
+  'blocked_admission_failed',
+  'blocked_admission_error',
+] as const
 
 export const V2_ADMISSION_BLOCKER_TYPES = [
   'released_session',
   'hours_paywall',
+  'session_expired',
+  'waiting_room_required',
+  'session_model_mismatch',
+  'session_superseded',
+  'waiting_room_queued',
+  'admission_timeout',
+  'admission_server_error',
+  'admission_refused',
+  'admission_failed',
   'admission_error',
-  'session_expired_error',
 ] as const
 
 export type LifecycleV2EventType = (typeof V2_EVENT_TYPES)[number]
 export type V2TurnBlockKind = (typeof V2_TURN_BLOCK_KINDS)[number]
 export type V2TurnOutcome = (typeof V2_TURN_OUTCOMES)[number]
+export type V2SessionEndReason = (typeof V2_SESSION_END_REASONS)[number]
+export type V2PaywallReason = (typeof V2_PAYWALL_REASONS)[number]
+export type V2SupersededReason = (typeof V2_SUPERSEDED_REASONS)[number]
+export type V2AdmissionBlockerType = (typeof V2_ADMISSION_BLOCKER_TYPES)[number]
 export type V2State = (typeof V2_STATES)[number]
 
 /** Fields shared by every v2 event. */
@@ -67,7 +122,9 @@ export type V2SessionReadyEvent = LifecycleV2Envelope & {
 
 export type V2SessionEndedEvent = LifecycleV2Envelope & {
   type: 'session_ended'
-  reason?: string
+  reason: V2SessionEndReason
+  /** Raw Freebuff status when `reason` is `status_other`. */
+  status?: string
 }
 
 export type V2PromptQueuedEvent = LifecycleV2Envelope & {
@@ -108,21 +165,57 @@ export type V2ReleasedSessionEvent = LifecycleV2Envelope & {
 
 export type V2HoursPaywallEvent = LifecycleV2Envelope & {
   type: 'hours_paywall'
+  reason: V2PaywallReason
+}
+
+export type V2SessionExpiredEvent = LifecycleV2Envelope & {
+  type: 'session_expired'
+}
+
+export type V2WaitingRoomRequiredEvent = LifecycleV2Envelope & {
+  type: 'waiting_room_required'
+}
+
+export type V2SessionModelMismatchEvent = LifecycleV2Envelope & {
+  type: 'session_model_mismatch'
+}
+
+export type V2SessionSupersededEvent = LifecycleV2Envelope & {
+  type: 'session_superseded'
+  reason: V2SupersededReason
+}
+
+export type V2WaitingRoomQueuedEvent = LifecycleV2Envelope & {
+  type: 'waiting_room_queued'
+}
+
+export type V2AdmissionTimeoutEvent = LifecycleV2Envelope & {
+  type: 'admission_timeout'
+}
+
+export type V2AdmissionServerErrorEvent = LifecycleV2Envelope & {
+  type: 'admission_server_error'
+}
+
+export type V2AdmissionRefusedEvent = LifecycleV2Envelope & {
+  type: 'admission_refused'
+}
+
+export type V2AdmissionFailedEvent = LifecycleV2Envelope & {
+  type: 'admission_failed'
 }
 
 export type V2AdmissionErrorEvent = LifecycleV2Envelope & {
   type: 'admission_error'
-}
-
-export type V2SessionExpiredErrorEvent = LifecycleV2Envelope & {
-  type: 'session_expired_error'
+  /** Raw admission status or gate code that has no dedicated blocker event. */
+  code: string
 }
 
 export type V2AdmissionDismissedEvent = LifecycleV2Envelope & {
   type: 'admission_dismissed'
 }
 
-/** Coarse display projection; emitted by core's reducer on the same stream. */
+/** Display projection; emitted by core's reducer on the same stream. */
 export type V2StateChangedEvent = LifecycleV2Envelope & {
   type: 'state_changed'
   state: V2State
@@ -140,8 +233,16 @@ export type LifecycleV2Event =
   | V2TurnCompletedEvent
   | V2ReleasedSessionEvent
   | V2HoursPaywallEvent
+  | V2SessionExpiredEvent
+  | V2WaitingRoomRequiredEvent
+  | V2SessionModelMismatchEvent
+  | V2SessionSupersededEvent
+  | V2WaitingRoomQueuedEvent
+  | V2AdmissionTimeoutEvent
+  | V2AdmissionServerErrorEvent
+  | V2AdmissionRefusedEvent
+  | V2AdmissionFailedEvent
   | V2AdmissionErrorEvent
-  | V2SessionExpiredErrorEvent
   | V2AdmissionDismissedEvent
   | V2StateChangedEvent
 
@@ -182,6 +283,37 @@ function isV2State(value: unknown): value is V2State {
   )
 }
 
+function isSessionEndReason(value: unknown): value is V2SessionEndReason {
+  return (
+    typeof value === 'string' &&
+    (V2_SESSION_END_REASONS as readonly string[]).includes(value)
+  )
+}
+
+function isPaywallReason(value: unknown): value is V2PaywallReason {
+  return (
+    typeof value === 'string' &&
+    (V2_PAYWALL_REASONS as readonly string[]).includes(value)
+  )
+}
+
+function isSupersededReason(value: unknown): value is V2SupersededReason {
+  return (
+    typeof value === 'string' &&
+    (V2_SUPERSEDED_REASONS as readonly string[]).includes(value)
+  )
+}
+
+/** Typed end reason and optional detail for a Freebuff status change. */
+export function sessionEndReasonForStatus(status: string): {
+  reason: V2SessionEndReason
+  status: string
+} {
+  if (status === 'ended') return { reason: 'status_ended', status }
+  if (status === 'none') return { reason: 'status_none', status }
+  return { reason: 'status_other', status }
+}
+
 /**
  * True when the value has the shape of a v2 lifecycle event: schema_version
  * is 2, the envelope fields are valid, sessionId is a non-empty string, and
@@ -215,13 +347,27 @@ export function isLifecycleV2Event(value: unknown): value is LifecycleV2Event {
       )
     case 'session_ready':
     case 'released_session':
-    case 'hours_paywall':
-    case 'admission_error':
-    case 'session_expired_error':
+    case 'session_expired':
+    case 'waiting_room_required':
+    case 'session_model_mismatch':
+    case 'waiting_room_queued':
+    case 'admission_timeout':
+    case 'admission_server_error':
+    case 'admission_refused':
+    case 'admission_failed':
     case 'admission_dismissed':
       return true
-    case 'session_ended':
-      return event.reason === undefined || typeof event.reason === 'string'
+    case 'hours_paywall':
+      return isPaywallReason(event.reason)
+    case 'session_superseded':
+      return isSupersededReason(event.reason)
+    case 'admission_error':
+      return isNonEmptyString(event.code)
+    case 'session_ended': {
+      if (!isSessionEndReason(event.reason)) return false
+      if (event.reason === 'status_other') return isNonEmptyString(event.status)
+      return event.status === undefined || isNonEmptyString(event.status)
+    }
     case 'prompt_queued':
     case 'prompt_accepted':
     case 'turn_started':
@@ -250,10 +396,12 @@ export interface LifecycleV2Projection {
   openTurnIds: string[]
   /** Turns currently blocked on the user (a set, in block order). */
   blockedTurnIds: string[]
+  /** Block kinds aligned with blockedTurnIds, same order. */
+  blockedTurnKinds: V2TurnBlockKind[]
   /** Accepted turns waiting in the queue, not started yet. */
   queuedTurnIds: string[]
   /** Admission/session blocker currently active, if any. */
-  admissionBlocker: string | null
+  admissionBlocker: V2AdmissionBlockerType | null
 }
 
 export function initialLifecycleV2Projection(): LifecycleV2Projection {
@@ -265,18 +413,25 @@ export function initialLifecycleV2Projection(): LifecycleV2Projection {
     sessionEnded: false,
     openTurnIds: [],
     blockedTurnIds: [],
+    blockedTurnKinds: [],
     queuedTurnIds: [],
     admissionBlocker: null,
   }
 }
 
+/**
+ * Blocked states keep the cause in the state name: an active admission
+ * blocker takes precedence over a blocked turn, and the first blocked turn
+ * supplies the kind when several turns are blocked.
+ */
 function deriveV2State(projection: LifecycleV2Projection): V2State | null {
   if (!projection.ready) return null
-  if (
-    projection.admissionBlocker !== null ||
-    projection.blockedTurnIds.length > 0
-  ) {
-    return 'blocked'
+  if (projection.admissionBlocker !== null) {
+    return `blocked_${projection.admissionBlocker}` as V2State
+  }
+  if (projection.blockedTurnIds.length > 0) {
+    const kind = projection.blockedTurnKinds[0]
+    if (kind !== undefined) return `blocked_${kind}` as V2State
   }
   if (
     projection.openTurnIds.length > 0 ||
@@ -293,6 +448,16 @@ function deriveV2State(projection: LifecycleV2Projection): V2State | null {
  * always rebuilt from facts only, never from emitted state events. This
  * function is pure.
  */
+function removeBlockedTurn(
+  projection: LifecycleV2Projection,
+  turnId: string,
+): void {
+  const index = projection.blockedTurnIds.indexOf(turnId)
+  if (index < 0) return
+  projection.blockedTurnIds.splice(index, 1)
+  projection.blockedTurnKinds.splice(index, 1)
+}
+
 export function applyLifecycleV2Event(
   projection: LifecycleV2Projection,
   event: LifecycleV2Event,
@@ -301,6 +466,7 @@ export function applyLifecycleV2Event(
     ...projection,
     openTurnIds: [...projection.openTurnIds],
     blockedTurnIds: [...projection.blockedTurnIds],
+    blockedTurnKinds: [...projection.blockedTurnKinds],
     queuedTurnIds: [...projection.queuedTurnIds],
   }
   if (next.sessionId === null) next.sessionId = event.sessionId
@@ -318,6 +484,7 @@ export function applyLifecycleV2Event(
       next.sessionEnded = true
       next.openTurnIds = []
       next.blockedTurnIds = []
+      next.blockedTurnKinds = []
       next.queuedTurnIds = []
       next.admissionBlocker = null
       break
@@ -342,27 +509,32 @@ export function applyLifecycleV2Event(
     case 'turn_blocked':
       if (!next.blockedTurnIds.includes(event.turnId)) {
         next.blockedTurnIds.push(event.turnId)
+        next.blockedTurnKinds.push(event.kind)
       }
       break
     case 'turn_resumed':
       next.admissionBlocker = null
-      next.blockedTurnIds = next.blockedTurnIds.filter(
-        (id) => id !== event.turnId,
-      )
+      removeBlockedTurn(next, event.turnId)
       break
     case 'turn_completed':
       next.openTurnIds = next.openTurnIds.filter((id) => id !== event.turnId)
       next.queuedTurnIds = next.queuedTurnIds.filter(
         (id) => id !== event.turnId,
       )
-      next.blockedTurnIds = next.blockedTurnIds.filter(
-        (id) => id !== event.turnId,
-      )
+      removeBlockedTurn(next, event.turnId)
       break
     case 'released_session':
     case 'hours_paywall':
+    case 'session_expired':
+    case 'waiting_room_required':
+    case 'session_model_mismatch':
+    case 'session_superseded':
+    case 'waiting_room_queued':
+    case 'admission_timeout':
+    case 'admission_server_error':
+    case 'admission_refused':
+    case 'admission_failed':
     case 'admission_error':
-    case 'session_expired_error':
       next.admissionBlocker = event.type
       break
     case 'admission_dismissed':

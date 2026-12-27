@@ -272,7 +272,8 @@ describe('turn event emit points', () => {
     expect(publishTurnBlocked('turn-q', 'question')).toBe(false)
     expect(
       events.some(
-        (event) => event.type === 'state_changed' && event.state === 'blocked',
+        (event) =>
+          event.type === 'state_changed' && event.state === 'blocked_question',
       ),
     ).toBe(true)
     expect(publishTurnResumed('turn-q')).toBe(true)
@@ -367,7 +368,7 @@ describe('turn event emit points', () => {
     expect(publishPromptAccepted('turn-a')).toBe(true)
     expect(publishPromptQueued('turn-a')).toBe(true)
     expect(publishQueuedTurnCancelled('turn-a')).toBe(true)
-    expect(endLifecycleV2Session('user_exit')).toBe(true)
+    expect(endLifecycleV2Session('unmount')).toBe(true)
     const validation = validateLifecycleV2Stream(events)
     expect(validation.errors).toEqual([])
     expect(validation.ok).toBe(true)

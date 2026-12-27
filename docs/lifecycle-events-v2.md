@@ -5,6 +5,10 @@ points are wired; the v2 socket transport is opt-in
 (`FREEBUFF_LIFECYCLE_V2=1`) and the default v1 transport and hello are
 unchanged.
 
+Contract revision 5 keeps `schema_version: 2` and makes events and states
+fine-grained: one admission blocker event per cause, a typed `session_ended`
+reason, and blocked state values that name their cause.
+
 ## Decision record
 
 The v1 prototype chose store-derived events (`state_changed` polls stores and
@@ -39,30 +43,51 @@ A stream carries exactly one `sessionId`. A new session is a new stream.
 
 ## Facts
 
-| Event                   | Extra payload                                          | Emitted when                                               |
-| ----------------------- | ------------------------------------------------------ | ---------------------------------------------------------- |
-| `session_started`       | `cwd`, optional `model`                                | The CLI session begins. First event.                       |
-| `session_ready`         | —                                                      | The session can accept prompts.                            |
-| `session_ended`         | optional `reason`                                      | The session ends. Last event.                              |
-| `prompt_accepted`       | `turnId`                                               | A submitted prompt is accepted and gets a turn id.         |
-| `prompt_queued`         | `turnId`                                               | An accepted prompt waits in the queue behind another turn. |
-| `turn_started`          | `turnId`                                               | The agent starts processing the prompt.                    |
-| `turn_blocked`          | `turnId`, `kind`: `question` \| `permission` \| `auth` | The started turn waits for the user.                       |
-| `turn_resumed`          | `turnId`                                               | The blocked turn continues.                                |
-| `turn_completed`        | `turnId`, `outcome`: `done` \| `error` \| `cancelled`  | The turn ends, exactly once per `turnId`.                  |
-| `released_session`      | —                                                      | Released-session modal is shown.                           |
-| `hours_paywall`         | —                                                      | Hours paywall is shown.                                    |
-| `admission_error`       | —                                                      | Admission failed and needs a model choice.                 |
-| `session_expired_error` | —                                                      | Session-expired error panel is shown.                      |
-| `admission_dismissed`   | —                                                      | The admission modal is dismissed or resolved.              |
+| Event                    | Extra payload                                          | Emitted when                                                     |
+| ------------------------ | ------------------------------------------------------ | ---------------------------------------------------------------- |
+| `session_started`        | `cwd`, optional `model`                                | The CLI session begins. First event.                             |
+| `session_ready`          | —                                                      | The session can accept prompts.                                  |
+| `session_ended`          | typed `reason`, optional `status`                      | The session ends. Last event.                                    |
+| `prompt_accepted`        | `turnId`                                               | A submitted prompt is accepted and gets a turn id.               |
+| `prompt_queued`          | `turnId`                                               | An accepted prompt waits in the queue behind another turn.       |
+| `turn_started`           | `turnId`                                               | The agent starts processing the prompt.                          |
+| `turn_blocked`           | `turnId`, `kind`: `question` \| `permission` \| `auth` | The started turn waits for the user.                             |
+| `turn_resumed`           | `turnId`                                               | The blocked turn continues.                                      |
+| `turn_completed`         | `turnId`, `outcome`: `done` \| `error` \| `cancelled`  | The turn ends, exactly once per `turnId`.                        |
+| `released_session`       | —                                                      | Released-session modal is shown (takeover or released claim).    |
+| `hours_paywall`          | `reason`: `rate_limited` \| `paywall`                  | Hours paywall is shown.                                          |
+| `session_expired`        | —                                                      | A session expiry gate or expired status rejects the request.     |
+| `waiting_room_required`  | —                                                      | The waiting-room-required gate rejects the request.              |
+| `session_model_mismatch` | —                                                      | The session model mismatch gate rejects the request.             |
+| `session_superseded`     | `reason`: `refunded_start` \| `session_closed`         | A non-takeover `session_superseded` gate rejects the request.    |
+| `waiting_room_queued`    | —                                                      | The transient waiting-room-queued gate rejects the request.      |
+| `admission_timeout`      | —                                                      | The admission request timed out.                                 |
+| `admission_server_error` | —                                                      | The admission request failed with a server (5xx) error.          |
+| `admission_refused`      | —                                                      | The admission request was refused (4xx).                         |
+| `admission_failed`       | —                                                      | The admission request failed for another ordinary reason.        |
+| `admission_error`        | `code`                                                 | Fallback for an uncatalogued status or gate code; `code` is raw. |
+| `admission_dismissed`    | —                                                      | The admission modal is dismissed or resolved.                    |
+
+`session_ended.reason` is one of `status_ended`, `status_none`,
+`status_other`, `session_released`, `session_switched`, or `unmount`. For
+`status_other` the raw Freebuff status is in `status`; status-derived reasons
+may also carry it.
 
 `admission_dismissed` clears the active admission blocker when the modal or
 admission prompt goes away, so the session returns to `idle` (or `working` if
 turns are open) and a later blocker can be reported. It is ignored when no
 admission blocker is active.
 
-`state_changed` is not a fact. Its payload is `state`: `idle` \| `working` \|
-`blocked`.
+`state_changed` is not a fact. Its payload is `state`. Besides `idle` and
+`working`, a blocked state names its cause: `blocked_question`,
+`blocked_permission`, `blocked_auth`, and `blocked_<blocker>` for each
+admission blocker type (`blocked_released_session`,
+`blocked_hours_paywall`, `blocked_session_expired`,
+`blocked_waiting_room_required`, `blocked_session_model_mismatch`,
+`blocked_session_superseded`, `blocked_waiting_room_queued`,
+`blocked_admission_timeout`, `blocked_admission_server_error`,
+`blocked_admission_refused`, `blocked_admission_failed`,
+`blocked_admission_error`).
 
 ## Reducer and projection
 
@@ -85,12 +110,16 @@ Rules:
 
 1. Before `session_ready` the derived state is `null`; no `state_changed` is
    emitted yet.
-2. Precedence: `blocked` > `working` > `idle`.
-3. `blocked`: an active admission blocker (`released_session`,
-   `hours_paywall`, `admission_error`, `session_expired_error`) or at least one
-   blocked turn (`turn_blocked` not yet resumed or completed). The projection
-   tracks a set of blocked turn ids: when two turns are blocked, resuming one
-   keeps the state `blocked` until every blocked turn resumes or completes.
+2. Precedence: a blocked state from an active admission blocker, then a
+   blocked state from a blocked turn, then `working`, then `idle`.
+3. Blocked causes: an active admission blocker produces `blocked_<blocker>`
+   (for example `blocked_released_session`), which takes precedence over a
+   blocked turn. Without an admission blocker, at least one blocked turn
+   (`turn_blocked` not yet resumed or completed) produces `blocked_<kind>` from
+   the first blocked turn in block order. The projection tracks blocked turns
+   with their kinds: when two turns are blocked, resuming the first keeps a
+   blocked state from the next blocked turn's kind until every blocked turn
+   resumes or completes.
 4. `working`: at least one accepted turn is open (`prompt_accepted` not yet
    completed), or a prompt is queued.
 5. `idle`: otherwise, after `session_ready`.
@@ -138,15 +167,17 @@ from `aiMessageId` and `runOwnerId`, and requeue preserves it.
 ### Released-session modal after a status end
 
 The poll reports a session end only as status `ended` or `none`, so its stream
-ends with `session_ended` and reason `status: <status>`. If the next admission
-then returns `purchase_claim_released`, the CLI opens a fresh v2 stream for the
-same `sessionId` (a new seq-1 stream, like a rejoin in the same chat), emits
-`released_session` and `state_changed blocked` while the modal is shown, and
-ends that stream with `session_ended` and reason `session_released` when the
-modal is dismissed, retried, or replaced by a new session. The stream stays
-open while the modal is shown, so a reconnect snapshot reports `blocked`. This
-matches the `release` golden sequence. Normal session ends without a released
-modal keep their original `status: <status>` reason.
+ends with `session_ended` and reason `status_ended` or `status_none` (with
+`status` carrying the raw value). If the next admission then returns
+`purchase_claim_released`, the CLI opens a fresh v2 stream for the same
+`sessionId` (a new seq-1 stream, like a rejoin in the same chat), emits
+`released_session` and `state_changed blocked_released_session` while the modal
+is shown, and ends that stream with `session_ended` and reason
+`session_released` when the modal is dismissed, retried, or replaced by a new
+session. The stream stays open while the modal is shown, so a reconnect
+snapshot reports `blocked_released_session`. This matches the `release` golden
+sequence. Any other non-active status uses `status_other` with the raw
+`status`.
 
 ## Snapshot and late subscribers
 
@@ -197,14 +228,19 @@ late or reconnecting subscriber can restore the launch model even though
   stay valid contract enum values and the emit-point helpers accept them, but
   core does not emit them yet.
 - Consumers accept v1 (old core) and v2, ignore unknown event types, and only
-  enable turn and granular handling on v2.
+  enable turn and granular handling on v2. A v2 consumer must accept every
+  `blocked_<cause>` state value; herdr-facing adapters map the `blocked_`
+  prefix to their own coarse blocked state.
+- Fine-grained blocker event types replace the old `session_expired_error` and
+  generic `admission_error` usage. Deploy the v2 consumer update that
+  understands the new blocker events before enabling this contract version.
 - Adapters map facts to their own model; they never reconstruct turn events
   from `state_changed`.
 
 ## Golden fixtures
 
 `cli/src/lifecycle/fixtures/lifecycle-v2.golden.json` is the versioned fixture
-file (`schema_version: 2`, `fixture_revision: 4`, `checksum: "sha256:..."`).
+file (`schema_version: 2`, `fixture_revision: 5`, `checksum: "sha256:..."`).
 It contains these sequences with full v2 events, `expected_final_state` and
 `final_snapshot` (including the optional `model` in
 `cancellation_while_blocked`, whose `session_started` carries one):

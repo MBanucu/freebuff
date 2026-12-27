@@ -144,7 +144,8 @@ describe('v2 session facts', () => {
     wire.observe({ ...base, status: 'ended' })
     expect(events.at(-1)).toMatchObject({
       type: 'session_ended',
-      reason: 'status: ended',
+      reason: 'status_ended',
+      status: 'ended',
     })
     expect(wire.isActive()).toBe(false)
     expect(validateLifecycleV2Stream(events).ok).toBe(true)
@@ -165,7 +166,7 @@ describe('v2 session facts', () => {
     ])
     expect(modalEvents.at(-1)).toMatchObject({
       type: 'state_changed',
-      state: 'blocked',
+      state: 'blocked_released_session',
     })
     expect(wire.isActive()).toBe(true)
     expect(validateLifecycleV2Stream(modalEvents).ok).toBe(true)
