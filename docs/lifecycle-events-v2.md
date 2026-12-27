@@ -7,10 +7,12 @@ are unchanged.
 
 Contract revision 5 keeps `schema_version: 2` and makes events and states
 fine-grained: one admission blocker event per cause, a typed `session_ended`
-reason, and blocked state values that name their cause. Revision 5 renames
-events and state values within `schema_version: 2`, so consumers cannot detect
-it from `schema_version` alone; update consumers (for example the herdr plugin)
-before a revision 5 core runs on a v2 stream.
+reason, and blocked state values that name their cause. Contract revision 6
+splits the known takeover case out of `released_session` into its own
+`session_taken_over` event and `blocked_session_taken_over` state. Revision 5
+and 6 change events and state values within `schema_version: 2`, so consumers
+cannot detect them from `schema_version` alone; update consumers (for example
+the herdr plugin) before a new core revision runs on a v2 stream.
 
 ## Decision record
 
@@ -46,35 +48,42 @@ A stream carries exactly one `sessionId`. A new session is a new stream.
 
 ## Facts
 
-| Event                    | Extra payload                                          | Emitted when                                                     |
-| ------------------------ | ------------------------------------------------------ | ---------------------------------------------------------------- |
-| `session_started`        | `cwd`, optional `model`                                | The CLI session begins. First event.                             |
-| `session_ready`          | —                                                      | The session can accept prompts.                                  |
-| `session_ended`          | typed `reason`, optional `status`                      | The session ends. Last event.                                    |
-| `prompt_accepted`        | `turnId`                                               | A submitted prompt is accepted and gets a turn id.               |
-| `prompt_queued`          | `turnId`                                               | An accepted prompt waits in the queue behind another turn.       |
-| `turn_started`           | `turnId`                                               | The agent starts processing the prompt.                          |
-| `turn_blocked`           | `turnId`, `kind`: `question` \| `permission` \| `auth` | The started turn waits for the user.                             |
-| `turn_resumed`           | `turnId`                                               | The blocked turn continues.                                      |
-| `turn_completed`         | `turnId`, `outcome`: `done` \| `error` \| `cancelled`  | The turn ends, exactly once per `turnId`.                        |
-| `released_session`       | —                                                      | Released-session modal is shown (takeover or released claim).    |
-| `hours_paywall`          | `reason`: `rate_limited` \| `paywall`                  | Hours paywall is shown.                                          |
-| `session_expired`        | —                                                      | A session expiry gate or expired status rejects the request.     |
-| `waiting_room_required`  | —                                                      | The waiting-room-required gate rejects the request.              |
-| `session_model_mismatch` | —                                                      | The session model mismatch gate rejects the request.             |
-| `session_superseded`     | `reason`: `refunded_start` \| `session_closed`         | A non-takeover `session_superseded` gate rejects the request.    |
-| `waiting_room_queued`    | —                                                      | The transient waiting-room-queued gate rejects the request.      |
-| `admission_timeout`      | —                                                      | The admission request timed out.                                 |
-| `admission_server_error` | —                                                      | The admission request failed with a server (5xx) error.          |
-| `admission_refused`      | —                                                      | The admission request was refused (4xx).                         |
-| `admission_failed`       | —                                                      | The admission request failed for another ordinary reason.        |
-| `admission_error`        | `code`                                                 | Fallback for an uncatalogued status or gate code; `code` is raw. |
-| `admission_dismissed`    | —                                                      | The admission modal is dismissed or resolved.                    |
+| Event                    | Extra payload                                          | Emitted when                                                                                             |
+| ------------------------ | ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| `session_started`        | `cwd`, optional `model`                                | The CLI session begins. First event.                                                                     |
+| `session_ready`          | —                                                      | The session can accept prompts.                                                                          |
+| `session_ended`          | typed `reason`, optional `status`                      | The session ends. Last event.                                                                            |
+| `prompt_accepted`        | `turnId`                                               | A submitted prompt is accepted and gets a turn id.                                                       |
+| `prompt_queued`          | `turnId`                                               | An accepted prompt waits in the queue behind another turn.                                               |
+| `turn_started`           | `turnId`                                               | The agent starts processing the prompt.                                                                  |
+| `turn_blocked`           | `turnId`, `kind`: `question` \| `permission` \| `auth` | The started turn waits for the user.                                                                     |
+| `turn_resumed`           | `turnId`                                               | The blocked turn continues.                                                                              |
+| `turn_completed`         | `turnId`, `outcome`: `done` \| `error` \| `cancelled`  | The turn ends, exactly once per `turnId`.                                                                |
+| `released_session`       | —                                                      | Released-claim modal is shown (`purchase_claim_released`).                                               |
+| `session_taken_over`     | —                                                      | Another instance took over: status `superseded` or a `session_superseded` gate with reason `taken_over`. |
+| `hours_paywall`          | `reason`: `rate_limited` \| `paywall`                  | Hours paywall is shown.                                                                                  |
+| `session_expired`        | —                                                      | A session expiry gate or expired status rejects the request.                                             |
+| `waiting_room_required`  | —                                                      | The waiting-room-required gate rejects the request.                                                      |
+| `session_model_mismatch` | —                                                      | The session model mismatch gate rejects the request.                                                     |
+| `session_superseded`     | `reason`: `refunded_start` \| `session_closed`         | A non-takeover `session_superseded` gate rejects the request.                                            |
+| `waiting_room_queued`    | —                                                      | The transient waiting-room-queued gate rejects the request.                                              |
+| `admission_timeout`      | —                                                      | The admission request timed out.                                                                         |
+| `admission_server_error` | —                                                      | The admission request failed with a server (5xx) error.                                                  |
+| `admission_refused`      | —                                                      | The admission request was refused (4xx).                                                                 |
+| `admission_failed`       | —                                                      | The admission request failed for another ordinary reason.                                                |
+| `admission_error`        | `code`                                                 | Fallback for an uncatalogued status or gate code; `code` is raw.                                         |
+| `admission_dismissed`    | —                                                      | The admission modal is dismissed or resolved.                                                            |
 
 `session_ended.reason` is one of `status_ended`, `status_none`,
 `status_other`, `session_released`, `session_switched`, or `unmount`. For
 `status_other` the raw Freebuff status is in `status`; status-derived reasons
 may also carry it.
+
+`released_session` is only the released-claim modal. A known takeover emits
+`session_taken_over` instead: session status `superseded` (another CLI rotated
+our instance id) or a `409 session_superseded` gate classified as `taken_over`.
+A live takeover that arrives as `410 session_expired` has no takeover marker in
+the current server response, so it stays `session_expired`; core does not guess.
 
 `admission_dismissed` clears the active admission blocker when the modal or
 admission prompt goes away, so the session returns to `idle` (or `working` if
@@ -89,7 +98,7 @@ and then the new blocker event, so the stream never keeps a stale `reason` or
 `working`, a blocked state names its cause: `blocked_question`,
 `blocked_permission`, `blocked_auth`, and `blocked_<blocker>` for each
 admission blocker type (`blocked_released_session`,
-`blocked_hours_paywall`, `blocked_session_expired`,
+`blocked_session_taken_over`, `blocked_hours_paywall`, `blocked_session_expired`,
 `blocked_waiting_room_required`, `blocked_session_model_mismatch`,
 `blocked_session_superseded`, `blocked_waiting_room_queued`,
 `blocked_admission_timeout`, `blocked_admission_server_error`,
@@ -240,15 +249,16 @@ late or reconnecting subscriber can restore the launch model even though
   `blocked_<cause>` state value; herdr-facing adapters map the `blocked_`
   prefix to their own coarse blocked state.
 - Fine-grained blocker event types replace the old `session_expired_error` and
-  generic `admission_error` usage. Deploy the v2 consumer update that
-  understands the new blocker events before enabling this contract version.
+  generic `admission_error` usage. Revision 6 adds `session_taken_over` and
+  `blocked_session_taken_over`. Deploy the v2 consumer update that understands
+  the new blocker events and states before enabling this contract version.
 - Adapters map facts to their own model; they never reconstruct turn events
   from `state_changed`.
 
 ## Golden fixtures
 
 `cli/src/lifecycle/fixtures/lifecycle-v2.golden.json` is the versioned fixture
-file (`schema_version: 2`, `fixture_revision: 5`, `checksum: "sha256:..."`).
+file (`schema_version: 2`, `fixture_revision: 6`, `checksum: "sha256:..."`).
 It contains these sequences with full v2 events, `expected_final_state` and
 `final_snapshot` (including the optional `model` in
 `cancellation_while_blocked`, whose `session_started` carries one):
@@ -257,6 +267,7 @@ It contains these sequences with full v2 events, `expected_final_state` and
 - `paywall`
 - `modal_block`
 - `release`
+- `taken_over`
 - `retry`
 - `admission_dismiss`
 - `cancellation`

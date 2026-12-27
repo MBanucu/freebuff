@@ -20,6 +20,7 @@ export const V2_EVENT_TYPES = [
   'turn_resumed',
   'turn_completed',
   'released_session',
+  'session_taken_over',
   'hours_paywall',
   'session_expired',
   'waiting_room_required',
@@ -61,6 +62,7 @@ export const V2_STATES = [
   'blocked_permission',
   'blocked_auth',
   'blocked_released_session',
+  'blocked_session_taken_over',
   'blocked_hours_paywall',
   'blocked_session_expired',
   'blocked_waiting_room_required',
@@ -76,6 +78,7 @@ export const V2_STATES = [
 
 export const V2_ADMISSION_BLOCKER_TYPES = [
   'released_session',
+  'session_taken_over',
   'hours_paywall',
   'session_expired',
   'waiting_room_required',
@@ -163,6 +166,10 @@ export type V2ReleasedSessionEvent = LifecycleV2Envelope & {
   type: 'released_session'
 }
 
+export type V2SessionTakenOverEvent = LifecycleV2Envelope & {
+  type: 'session_taken_over'
+}
+
 export type V2HoursPaywallEvent = LifecycleV2Envelope & {
   type: 'hours_paywall'
   reason: V2PaywallReason
@@ -232,6 +239,7 @@ export type LifecycleV2Event =
   | V2TurnResumedEvent
   | V2TurnCompletedEvent
   | V2ReleasedSessionEvent
+  | V2SessionTakenOverEvent
   | V2HoursPaywallEvent
   | V2SessionExpiredEvent
   | V2WaitingRoomRequiredEvent
@@ -347,6 +355,7 @@ export function isLifecycleV2Event(value: unknown): value is LifecycleV2Event {
       )
     case 'session_ready':
     case 'released_session':
+    case 'session_taken_over':
     case 'session_expired':
     case 'waiting_room_required':
     case 'session_model_mismatch':
@@ -524,6 +533,7 @@ export function applyLifecycleV2Event(
       removeBlockedTurn(next, event.turnId)
       break
     case 'released_session':
+    case 'session_taken_over':
     case 'hours_paywall':
     case 'session_expired':
     case 'waiting_room_required':
