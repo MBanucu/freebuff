@@ -224,6 +224,40 @@ describe('turn event emit points', () => {
     expect(validateLifecycleV2Stream(events).ok).toBe(true)
   })
 
+  test('cancelling an unaccepted pending wait removes its marker', () => {
+    const events: LifecycleV2Event[] = []
+    startLifecycleV2Session('s-1', {
+      sink: (event) => events.push(event),
+      now: clock(),
+    })
+    publishLifecycleV2({ type: 'session_started', cwd: '/repo' })
+    expect(publishPromptQueued('turn-x')).toBe(false)
+    expect(publishTurnCompleted('turn-x', 'cancelled')).toBe(false)
+    publishLifecycleV2({ type: 'session_ready' })
+    expect(publishTurnStarted('turn-y')).toBe(true)
+    expect(types(events).some((type) => type.includes('turn-x'))).toBe(false)
+    expect(
+      events.some((event) => 'turnId' in event && event.turnId === 'turn-x'),
+    ).toBe(false)
+    expect(
+      types(events).filter((type) =>
+        ['prompt_accepted', 'prompt_queued', 'turn_started'].includes(type),
+      ),
+    ).toEqual(['prompt_accepted', 'turn_started'])
+    expect(validateLifecycleV2Stream(events).ok).toBe(true)
+  })
+
+  test('cancelling a pending wait with no active authority clears the marker', () => {
+    expect(publishPromptQueued('turn-x')).toBe(false)
+    expect(publishTurnCompleted('turn-x', 'cancelled')).toBe(false)
+    const events = startReadySession()
+    expect(publishTurnStarted('turn-y')).toBe(true)
+    expect(
+      events.some((event) => 'turnId' in event && event.turnId === 'turn-x'),
+    ).toBe(false)
+    expect(validateLifecycleV2Stream(events).ok).toBe(true)
+  })
+
   test('queued cancellation validates in a full session ending', () => {
     const events = startReadySession()
     expect(publishPromptAccepted('turn-a')).toBe(true)

@@ -9,11 +9,7 @@ import {
 import { useFreebuffSessionStore } from '../state/freebuff-session-store'
 import { emit } from './emitter'
 import type { LifecycleState, SessionStartedEvent } from './events'
-import {
-  endLifecycleV2Session,
-  publishLifecycleV2,
-  startLifecycleV2Session,
-} from './v2-session'
+import { createSessionFactsWire, type SessionFactsWire } from './session-facts'
 
 export interface LifecycleWireOpts {
   cwd: () => string
@@ -135,7 +131,9 @@ export function useLifecycleWire(opts: LifecycleWireOpts): void {
   const prevSessionStatus = useRef<string | undefined>(undefined)
   const readyEmittedFor = useRef<string | undefined>(undefined)
   const prevCoarseState = useRef<LifecycleState | undefined>(undefined)
-  const v2StartedSessionId = useRef<string | undefined>(undefined)
+  const sessionFactsRef = useRef<SessionFactsWire | null>(null)
+  if (!sessionFactsRef.current)
+    sessionFactsRef.current = createSessionFactsWire()
 
   const observe = () => {
     const chat = useChatStore.getState()
@@ -143,24 +141,20 @@ export function useLifecycleWire(opts: LifecycleWireOpts): void {
     const model = getSelectedFreebuffModel()
     const status = useFreebuffSessionStore.getState().session?.status
 
+    sessionFactsRef.current!.observe({
+      sessionId,
+      status,
+      chatSurfaceActive: optsRef.current.chatSurfaceActive(),
+      cwd: optsRef.current.cwd(),
+      model,
+    })
+
     if (sessionId && startedSessionId.current !== sessionId) {
       startedSessionId.current = sessionId
       startedModel.current = model
       readyEmittedFor.current = undefined
       prevCoarseState.current = undefined
       emit(buildSessionStartedEvent(sessionId, optsRef.current.cwd(), model))
-      if (v2StartedSessionId.current !== sessionId) {
-        // Starts a fresh v2 authority (ending any previous session's stream) and
-        // publishes session_started once. A model change below only re-reports
-        // v1 metadata and never repeats v2 session_started.
-        startLifecycleV2Session(sessionId)
-        v2StartedSessionId.current = sessionId
-        publishLifecycleV2({
-          type: 'session_started',
-          cwd: optsRef.current.cwd(),
-          ...(model ? { model } : {}),
-        })
-      }
     } else if (
       sessionId &&
       startedSessionId.current === sessionId &&
@@ -185,9 +179,6 @@ export function useLifecycleWire(opts: LifecycleWireOpts): void {
         sessionId: startedSessionId.current,
         reason: `status: ${status}`,
       })
-      if (v2StartedSessionId.current === startedSessionId.current) {
-        endLifecycleV2Session(`status: ${status}`)
-      }
     }
     prevSessionStatus.current = status
 
@@ -198,9 +189,6 @@ export function useLifecycleWire(opts: LifecycleWireOpts): void {
     ) {
       readyEmittedFor.current = sessionId
       emit({ type: 'session_ready', sessionId })
-      if (v2StartedSessionId.current === sessionId) {
-        publishLifecycleV2({ type: 'session_ready' })
-      }
     }
 
     const next = deriveLifecycleState({
@@ -254,9 +242,7 @@ export function useLifecycleWire(opts: LifecycleWireOpts): void {
           reason: 'unmount',
         })
       }
-      if (v2StartedSessionId.current) {
-        endLifecycleV2Session('unmount')
-      }
+      sessionFactsRef.current!.end()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])

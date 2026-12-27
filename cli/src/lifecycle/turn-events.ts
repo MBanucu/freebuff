@@ -137,7 +137,12 @@ export function publishTurnCompleted(
   const hasSession = syncAuthority()
   if (completed.has(turnId)) return false
   if (outcome !== 'cancelled' && !started.has(turnId)) return false
-  if (!hasSession || !accepted.has(turnId)) return false
+  if (!hasSession || !accepted.has(turnId)) {
+    // A cancelled prompt that waited before readiness was never accepted:
+    // discard its pending marker even when no authority is active.
+    if (outcome === 'cancelled') pendingQueued.delete(turnId)
+    return false
+  }
   const published = publishLifecycleV2({
     type: 'turn_completed',
     turnId,
