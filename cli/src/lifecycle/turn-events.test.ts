@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 
 import {
+  flushPendingPromptQueued,
   publishPromptAccepted,
   publishPromptQueued,
   publishQueuedTurnCancelled,
+  publishTurnStarted,
   resetTurnEventTrackingForTests,
 } from './turn-events'
 import {
@@ -35,6 +37,16 @@ function startReadySession(
   })
   publishLifecycleV2({ type: 'session_started', cwd: '/repo' })
   publishLifecycleV2({ type: 'session_ready' })
+  return events
+}
+
+function startReadySessionForPending(): LifecycleV2Event[] {
+  const events: LifecycleV2Event[] = []
+  startLifecycleV2Session('s-1', {
+    sink: (event) => events.push(event),
+    now: clock(),
+  })
+  publishLifecycleV2({ type: 'session_started', cwd: '/repo' })
   return events
 }
 
@@ -110,6 +122,75 @@ describe('turn event emit points', () => {
     expect(publishPromptQueued('turn-a')).toBe(true)
     expect(types(events)).toContain('prompt_accepted')
     expect(types(events)).toContain('prompt_queued')
+    expect(validateLifecycleV2Stream(events).ok).toBe(true)
+  })
+
+  test('a wait observed before session_ready flushes accepted, queued, then started', () => {
+    const events: LifecycleV2Event[] = []
+    startLifecycleV2Session('s-1', {
+      sink: (event) => events.push(event),
+      now: clock(),
+    })
+    publishLifecycleV2({ type: 'session_started', cwd: '/repo' })
+    // Queue defers the prompt while the session is not ready yet.
+    expect(publishPromptQueued('turn-a')).toBe(false)
+    expect(publishPromptAccepted('turn-a')).toBe(false)
+    publishLifecycleV2({ type: 'session_ready' })
+    // Starting the prompt flushes the real wait before turn_started.
+    expect(publishTurnStarted('turn-a')).toBe(true)
+
+    expect(
+      types(events).filter((type) =>
+        ['prompt_accepted', 'prompt_queued', 'turn_started'].includes(type),
+      ),
+    ).toEqual(['prompt_accepted', 'prompt_queued', 'turn_started'])
+    expect(validateLifecycleV2Stream(events).ok).toBe(true)
+  })
+
+  test('a pending wait is discarded when the row is dropped before acceptance', () => {
+    const events = startReadySessionForPending()
+    expect(publishPromptQueued('turn-a')).toBe(false)
+    expect(publishQueuedTurnCancelled('turn-a')).toBe(false)
+    publishLifecycleV2({ type: 'session_ready' })
+    expect(flushPendingPromptQueued()).toBe(false)
+    expect(types(events)).not.toContain('prompt_accepted')
+    expect(types(events)).not.toContain('prompt_queued')
+    expect(types(events)).not.toContain('turn_completed:cancelled')
+
+    // Starting later emits accepted + started, but no stale prompt_queued.
+    expect(publishTurnStarted('turn-a')).toBe(true)
+    expect(
+      types(events).filter((type) =>
+        ['prompt_accepted', 'prompt_queued', 'turn_started'].includes(type),
+      ),
+    ).toEqual(['prompt_accepted', 'turn_started'])
+    expect(validateLifecycleV2Stream(events).ok).toBe(true)
+  })
+
+  test('a wait observed before any session flushes on a new ready session', () => {
+    const events: LifecycleV2Event[] = []
+    expect(publishPromptQueued('turn-a')).toBe(false)
+    startLifecycleV2Session('s-1', {
+      sink: (event) => events.push(event),
+      now: clock(),
+    })
+    publishLifecycleV2({ type: 'session_started', cwd: '/repo' })
+    publishLifecycleV2({ type: 'session_ready' })
+    expect(publishTurnStarted('turn-a')).toBe(true)
+    expect(
+      types(events).filter((type) =>
+        ['prompt_accepted', 'prompt_queued', 'turn_started'].includes(type),
+      ),
+    ).toEqual(['prompt_accepted', 'prompt_queued', 'turn_started'])
+    expect(validateLifecycleV2Stream(events).ok).toBe(true)
+  })
+
+  test('a started turn cannot be cancelled as a queued drop', () => {
+    const events = startReadySession()
+    expect(publishPromptAccepted('turn-a')).toBe(true)
+    expect(publishTurnStarted('turn-a')).toBe(true)
+    expect(publishQueuedTurnCancelled('turn-a')).toBe(false)
+    expect(types(events)).not.toContain('turn_completed:cancelled')
     expect(validateLifecycleV2Stream(events).ok).toBe(true)
   })
 
