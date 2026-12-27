@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, test } from 'bun:test'
 import { createSessionFactsWire } from './session-facts'
 import {
   publishPromptAccepted,
+  publishPromptQueued,
   resetTurnEventTrackingForTests,
 } from './turn-events'
 import { resetLifecycleV2SessionForTests } from './v2-session'
@@ -85,6 +86,43 @@ describe('v2 session facts', () => {
       ),
     ).toBe(true)
     expect(validateLifecycleV2Stream(events.slice(endedCount)).ok).toBe(true)
+  })
+
+  test('a chat switch ends the previous stream and starts a new one at seq 1', () => {
+    const events: LifecycleV2Event[] = []
+    const wire = createSessionFactsWire({
+      sink: (event) => events.push(event),
+      now: clock(),
+    })
+    const base = { status: undefined, chatSurfaceActive: true, cwd: '/repo' }
+    wire.observe({ ...base, sessionId: 's-1' })
+    expect(publishPromptAccepted('turn-1')).toBe(true)
+    expect(publishPromptQueued('turn-1')).toBe(true)
+
+    wire.observe({ ...base, sessionId: 's-2' })
+    const endIndex = events.findIndex(
+      (event) => event.type === 'session_ended' && event.sessionId === 's-1',
+    )
+    expect(endIndex).toBeGreaterThan(-1)
+    const firstStream = events.slice(0, endIndex + 1)
+    const secondStream = events.slice(endIndex + 1)
+    expect(firstStream.at(-1)?.type).toBe('session_ended')
+    expect(firstStream.at(-1)?.sessionId).toBe('s-1')
+    // Open queued turn on the old stream completes as cancelled before the end.
+    expect(
+      firstStream.some(
+        (event) =>
+          event.type === 'turn_completed' &&
+          event.turnId === 'turn-1' &&
+          event.outcome === 'cancelled',
+      ),
+    ).toBe(true)
+    expect(secondStream[0]?.seq).toBe(1)
+    expect(secondStream[0]?.type).toBe('session_started')
+    expect(secondStream[0]?.sessionId).toBe('s-2')
+    expect(types(secondStream)).toContain('session_ready')
+    expect(validateLifecycleV2Stream(firstStream).ok).toBe(true)
+    expect(validateLifecycleV2Stream(secondStream).ok).toBe(true)
   })
 
   test('unmount ends the active stream once', () => {
