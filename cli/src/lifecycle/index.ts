@@ -1,5 +1,6 @@
 export * from './events'
 export * from './v2'
 export * from './v2-authority'
+export * from './v2-session'
 export * from './emitter'
 export * from './wire'
