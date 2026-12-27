@@ -13,9 +13,13 @@ import {
   isLifecycleV2Event,
   LIFECYCLE_SCHEMA_VERSION,
   lifecycleV2Snapshot,
+  V2_ADMISSION_BLOCKER_TYPES,
   type LifecycleV2Event,
   type LifecycleV2Projection,
   type LifecycleV2Snapshot,
+  type V2PaywallReason,
+  type V2SessionEndReason,
+  type V2SupersededReason,
   type V2TurnBlockKind,
   type V2TurnOutcome,
 } from './v2'
@@ -24,7 +28,7 @@ import {
 export type LifecycleV2Draft =
   | { type: 'session_started'; cwd: string; model?: string }
   | { type: 'session_ready' }
-  | { type: 'session_ended'; reason?: string }
+  | { type: 'session_ended'; reason: V2SessionEndReason; status?: string }
   | { type: 'prompt_queued'; turnId: string }
   | { type: 'prompt_accepted'; turnId: string }
   | { type: 'turn_started'; turnId: string }
@@ -32,9 +36,17 @@ export type LifecycleV2Draft =
   | { type: 'turn_resumed'; turnId: string }
   | { type: 'turn_completed'; turnId: string; outcome: V2TurnOutcome }
   | { type: 'released_session' }
-  | { type: 'hours_paywall' }
-  | { type: 'admission_error' }
-  | { type: 'session_expired_error' }
+  | { type: 'hours_paywall'; reason: V2PaywallReason }
+  | { type: 'session_expired' }
+  | { type: 'waiting_room_required' }
+  | { type: 'session_model_mismatch' }
+  | { type: 'session_superseded'; reason: V2SupersededReason }
+  | { type: 'waiting_room_queued' }
+  | { type: 'admission_timeout' }
+  | { type: 'admission_server_error' }
+  | { type: 'admission_refused' }
+  | { type: 'admission_failed' }
+  | { type: 'admission_error'; code: string }
   | { type: 'admission_dismissed' }
 
 export type LifecycleV2Listener = (event: LifecycleV2Event) => void
@@ -62,12 +74,7 @@ export interface LifecycleV2Authority {
   isEnded(): boolean
 }
 
-const ADMISSION_BLOCKERS = new Set([
-  'released_session',
-  'hours_paywall',
-  'admission_error',
-  'session_expired_error',
-])
+const ADMISSION_BLOCKERS = new Set<string>(V2_ADMISSION_BLOCKER_TYPES)
 
 export function createLifecycleV2Authority(
   options: LifecycleV2AuthorityOptions,

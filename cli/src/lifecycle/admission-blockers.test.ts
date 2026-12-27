@@ -42,24 +42,41 @@ beforeEach(() => {
 })
 
 describe('admission blocker mappings', () => {
-  test('admission UI statuses map to one blocker each', () => {
+  test('admission UI statuses map to one distinct blocker each', () => {
     expect(admissionBlockerForStatus('rate_limited')).toEqual({
       type: 'hours_paywall',
+      reason: 'rate_limited',
     })
     expect(admissionBlockerForStatus('paywall')).toEqual({
       type: 'hours_paywall',
+      reason: 'paywall',
     })
     expect(admissionBlockerForStatus('superseded')).toEqual({
       type: 'released_session',
     })
     expect(admissionBlockerForStatus('session_expired')).toEqual({
-      type: 'session_expired_error',
+      type: 'session_expired',
     })
+    expect(admissionBlockerForStatus('request_timeout')).toEqual({
+      type: 'admission_timeout',
+    })
+    expect(admissionBlockerForStatus('server_error')).toEqual({
+      type: 'admission_server_error',
+    })
+    expect(admissionBlockerForStatus('request_refused')).toEqual({
+      type: 'admission_refused',
+    })
+    expect(admissionBlockerForStatus('request_failed')).toEqual({
+      type: 'admission_failed',
+    })
+    // An uncatalogued status keeps its raw code in the fallback blocker.
     expect(admissionBlockerForStatus('banned')).toEqual({
       type: 'admission_error',
+      code: 'banned',
     })
     expect(admissionBlockerForStatus('start_error')).toEqual({
       type: 'admission_error',
+      code: 'start_error',
     })
     expect(admissionBlockerForStatus(undefined)).toBeNull()
   })
@@ -85,7 +102,9 @@ describe('admission blocker mappings', () => {
     ).toBe(true)
     expect(
       events.some(
-        (event) => event.type === 'state_changed' && event.state === 'blocked',
+        (event) =>
+          event.type === 'state_changed' &&
+          event.state === 'blocked_hours_paywall',
       ),
     ).toBe(true)
 
@@ -98,11 +117,9 @@ describe('admission blocker mappings', () => {
     ).toBe(true)
 
     // A different blocker is accepted after the previous modal is dismissed.
-    expect(publishAdmissionBlocker({ type: 'session_expired_error' })).toBe(
-      true,
-    )
+    expect(publishAdmissionBlocker({ type: 'session_expired' })).toBe(true)
     expect(types(events)).toContain('admission_dismissed')
-    expect(types(events)).toContain('session_expired_error')
+    expect(types(events)).toContain('session_expired')
     expect(validateLifecycleV2Stream(events).ok).toBe(true)
   })
 
@@ -125,29 +142,74 @@ describe('admission blocker mappings', () => {
     ).toBe(true)
   })
 
-  test('statuses mapping to the same blocker do not dismiss or republish', () => {
+  test('identical blocker payloads do not dismiss or republish', () => {
     const events = startReadySession()
     let current = syncAdmissionBlocker(null, 'rate_limited')
-    expect(current?.type).toBe('hours_paywall')
+    expect(current).toEqual({ type: 'hours_paywall', reason: 'rate_limited' })
     const before = events.length
-    // paywall maps to the same hours_paywall blocker: no transient idle.
-    current = syncAdmissionBlocker(current, 'paywall')
-    expect(current?.type).toBe('hours_paywall')
+    // Same status again: identical payload, no new event.
+    current = syncAdmissionBlocker(current, 'rate_limited')
+    expect(current).toEqual({ type: 'hours_paywall', reason: 'rate_limited' })
     expect(events.length).toBe(before)
-    expect(types(events).filter((type) => type === 'hours_paywall')).toEqual([
-      'hours_paywall',
-    ])
-    expect(
-      types(events).filter((type) => type === 'admission_dismissed'),
-    ).toEqual([])
 
-    // Dismiss returns to idle; a later different blocker is accepted.
+    // Dismiss returns to idle; two statuses with the same payload suppress.
     current = syncAdmissionBlocker(current, undefined)
     expect(current).toBeNull()
     expect(types(events)).toContain('admission_dismissed')
     current = syncAdmissionBlocker(current, 'session_expired')
-    expect(current?.type).toBe('session_expired_error')
-    expect(types(events)).toContain('session_expired_error')
+    expect(current).toEqual({ type: 'session_expired' })
+    const afterExpired = events.length
+    // `expired` maps to the same session_expired blocker payload.
+    current = syncAdmissionBlocker(current, 'expired')
+    expect(current).toEqual({ type: 'session_expired' })
+    expect(events.length).toBe(afterExpired)
+    expect(validateLifecycleV2Stream(events).ok).toBe(true)
+  })
+
+  test('same-type payload changes dismiss and republish the new detail', () => {
+    const events = startReadySession()
+    let current = syncAdmissionBlocker(null, 'rate_limited')
+    expect(current).toEqual({ type: 'hours_paywall', reason: 'rate_limited' })
+    // rate_limited -> paywall: dismiss then publish the paywall reason.
+    current = syncAdmissionBlocker(current, 'paywall')
+    expect(current).toEqual({ type: 'hours_paywall', reason: 'paywall' })
+    const paywallEvents = events.filter(
+      (event) => event.type === 'hours_paywall',
+    )
+    expect(
+      paywallEvents.map((event) => (event as { reason?: string }).reason),
+    ).toEqual(['rate_limited', 'paywall'])
+    expect(
+      types(events).filter((type) => type === 'admission_dismissed'),
+    ).toEqual(['admission_dismissed'])
+    const dismissIndex = events.findIndex(
+      (event) => event.type === 'admission_dismissed',
+    )
+    const paywallIndex = events.findIndex(
+      (event) =>
+        event.type === 'hours_paywall' &&
+        (event as { reason?: string }).reason === 'paywall',
+    )
+    expect(dismissIndex).toBeGreaterThan(-1)
+    expect(paywallIndex).toBeGreaterThan(dismissIndex)
+    expect(validateLifecycleV2Stream(events).ok).toBe(true)
+
+    // Same for the admission_error fallback: a new raw code replaces the old.
+    current = syncAdmissionBlocker(current, undefined)
+    current = syncAdmissionBlocker(current, 'session_limit_reached')
+    expect(current).toEqual({
+      type: 'admission_error',
+      code: 'session_limit_reached',
+    })
+    current = syncAdmissionBlocker(current, 'other_uncatalogued_gate')
+    expect(current).toEqual({
+      type: 'admission_error',
+      code: 'other_uncatalogued_gate',
+    })
+    const codes = events
+      .filter((event) => event.type === 'admission_error')
+      .map((event) => (event as { code?: string }).code)
+    expect(codes).toEqual(['session_limit_reached', 'other_uncatalogued_gate'])
     expect(validateLifecycleV2Stream(events).ok).toBe(true)
   })
 
@@ -174,13 +236,13 @@ describe('admission blocker mappings', () => {
 
   test('gate kinds map session_superseded by reason and skip request-only errors', () => {
     expect(admissionBlockerForGate('session_expired')).toEqual({
-      type: 'session_expired_error',
+      type: 'session_expired',
     })
     expect(admissionBlockerForGate('waiting_room_required')).toEqual({
-      type: 'session_expired_error',
+      type: 'waiting_room_required',
     })
     expect(admissionBlockerForGate('session_model_mismatch')).toEqual({
-      type: 'session_expired_error',
+      type: 'session_model_mismatch',
     })
     expect(admissionBlockerForGate('session_superseded', 'taken_over')).toEqual(
       {
@@ -190,17 +252,24 @@ describe('admission blocker mappings', () => {
     expect(
       admissionBlockerForGate('session_superseded', 'refunded_start'),
     ).toEqual({
-      type: 'session_expired_error',
+      type: 'session_superseded',
+      reason: 'refunded_start',
     })
     expect(
       admissionBlockerForGate('session_superseded', 'session_closed'),
     ).toEqual({
-      type: 'session_expired_error',
+      type: 'session_superseded',
+      reason: 'session_closed',
     })
     expect(admissionBlockerForGate('waiting_room_queued')).toEqual({
-      type: 'admission_error',
+      type: 'waiting_room_queued',
     })
     expect(admissionBlockerForGate('model_unavailable')).toBeNull()
+    // An uncatalogued gate code keeps its raw code in the fallback blocker.
+    expect(admissionBlockerForGate('session_limit_reached')).toEqual({
+      type: 'admission_error',
+      code: 'session_limit_reached',
+    })
   })
 
   test('publishing a blocker blocks the projection and a second is ignored', () => {
@@ -215,12 +284,14 @@ describe('admission blocker mappings', () => {
     expect(types(events).filter((type) => type === 'hours_paywall')).toEqual([
       'hours_paywall',
     ])
-    expect(
-      types(events).filter((type) => type === 'session_expired_error'),
-    ).toEqual([])
+    expect(types(events).filter((type) => type === 'session_expired')).toEqual(
+      [],
+    )
     expect(
       events.some(
-        (event) => event.type === 'state_changed' && event.state === 'blocked',
+        (event) =>
+          event.type === 'state_changed' &&
+          event.state === 'blocked_hours_paywall',
       ),
     ).toBe(true)
     // The next turn clears the blocker.

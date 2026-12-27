@@ -16,7 +16,11 @@ import {
   type LifecycleV2Draft,
   type LifecycleV2Listener,
 } from './v2-authority'
-import type { LifecycleV2Event, LifecycleV2Snapshot } from './v2'
+import type {
+  LifecycleV2Event,
+  LifecycleV2Snapshot,
+  V2SessionEndReason,
+} from './v2'
 
 export interface LifecycleV2SessionOptions {
   sink?: LifecycleV2Listener
@@ -85,13 +89,16 @@ export function publishLifecycleV2(draft: LifecycleV2Draft): boolean {
  * Ends the active session: open turns complete as cancelled, then ended.
  * An authority that never started is discarded without emitting anything.
  */
-export function endLifecycleV2Session(reason?: string): boolean {
+export function endLifecycleV2Session(
+  reason: V2SessionEndReason,
+  status?: string,
+): boolean {
   const current = active
   if (!current) return false
   const published = current.authority.publish(
-    reason === undefined
-      ? { type: 'session_ended' }
-      : { type: 'session_ended', reason },
+    status === undefined
+      ? { type: 'session_ended', reason }
+      : { type: 'session_ended', reason, status },
   )
   if (current.authority.isEnded() || !current.authority.hasStarted()) {
     current.sinkUnsubscribe?.()

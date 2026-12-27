@@ -15,6 +15,7 @@ import {
   startLifecycleV2Session,
 } from './v2-session'
 import type { LifecycleV2Listener } from './v2-authority'
+import { sessionEndReasonForStatus } from './v2'
 
 export interface SessionFactsInput {
   sessionId: string | undefined
@@ -93,7 +94,8 @@ export function createSessionFactsWire(
         activeSessionId !== undefined
       ) {
         const ended = activeSessionId
-        endLifecycleV2Session(`status: ${status}`)
+        const end = sessionEndReasonForStatus(status)
+        endLifecycleV2Session(end.reason, end.status)
         options.transport?.close()
         activeSessionId = undefined
         endedSessionId = ended

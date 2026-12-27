@@ -209,7 +209,7 @@ describe('lifecycle v2 authority', () => {
     authority.publish({ type: 'prompt_accepted', turnId: 't-2' })
     authority.publish({ type: 'prompt_queued', turnId: 't-2' })
     expect(
-      authority.publish({ type: 'session_ended', reason: 'user_exit' }),
+      authority.publish({ type: 'session_ended', reason: 'unmount' }),
     ).toBe(true)
     expect(authority.isEnded()).toBe(true)
     expect(authority.publish({ type: 'prompt_accepted', turnId: 't-3' })).toBe(
@@ -248,16 +248,20 @@ describe('lifecycle v2 authority', () => {
     })
     authority.publish({ type: 'session_started', cwd: '/repo' })
     authority.publish({ type: 'session_ready' })
-    expect(authority.publish({ type: 'hours_paywall' })).toBe(true)
-    expect(authority.publish({ type: 'admission_error' })).toBe(false)
+    expect(
+      authority.publish({ type: 'hours_paywall', reason: 'rate_limited' }),
+    ).toBe(true)
+    expect(
+      authority.publish({ type: 'admission_error', code: 'start_error' }),
+    ).toBe(false)
     expect(authority.publish({ type: 'released_session' })).toBe(false)
-    expect(authority.snapshot().state).toBe('blocked')
+    expect(authority.snapshot().state).toBe('blocked_hours_paywall')
     expect(authority.publish({ type: 'prompt_accepted', turnId: 't-1' })).toBe(
       true,
     )
     expect(authority.snapshot().state).toBe('working')
     expect(authority.publish({ type: 'released_session' })).toBe(true)
-    expect(authority.snapshot().state).toBe('blocked')
+    expect(authority.snapshot().state).toBe('blocked_released_session')
     expect(validateLifecycleV2Stream(events).ok).toBe(true)
   })
 
@@ -269,11 +273,15 @@ describe('lifecycle v2 authority', () => {
       now: makeClock(),
     })
     authority.publish({ type: 'session_started', cwd: '/repo' })
-    expect(authority.publish({ type: 'hours_paywall' })).toBe(false)
+    expect(
+      authority.publish({ type: 'hours_paywall', reason: 'rate_limited' }),
+    ).toBe(false)
     expect(events.map((event) => event.type)).toEqual(['session_started'])
     expect(authority.publish({ type: 'session_ready' })).toBe(true)
-    expect(authority.publish({ type: 'hours_paywall' })).toBe(true)
-    expect(authority.snapshot().state).toBe('blocked')
+    expect(
+      authority.publish({ type: 'hours_paywall', reason: 'rate_limited' }),
+    ).toBe(true)
+    expect(authority.snapshot().state).toBe('blocked_hours_paywall')
     expect(validateLifecycleV2Stream(events).ok).toBe(true)
   })
 
@@ -310,7 +318,7 @@ describe('lifecycle v2 authority', () => {
       turnId: 't-1',
       outcome: 'done',
     })
-    authority.publish({ type: 'session_ended', reason: 'user_exit' })
+    authority.publish({ type: 'session_ended', reason: 'unmount' })
     expect(late.length).toBeGreaterThan(0)
     expect(late[0]!.seq).toBe(snapshot.seq + 1)
     expect(late).toEqual(events.slice(snapshot.seq))

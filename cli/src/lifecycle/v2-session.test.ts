@@ -60,7 +60,7 @@ describe('shared lifecycle v2 session', () => {
       }),
     ).toBe(true)
     // Session layer ends.
-    expect(endLifecycleV2Session('user_exit')).toBe(true)
+    expect(endLifecycleV2Session('unmount')).toBe(true)
 
     const validation = validateLifecycleV2Stream(events)
     expect(validation.errors).toEqual([])
@@ -72,7 +72,7 @@ describe('shared lifecycle v2 session', () => {
 
   test('publish before a session starts is ignored', () => {
     expect(publishLifecycleV2({ type: 'session_ready' })).toBe(false)
-    expect(endLifecycleV2Session()).toBe(false)
+    expect(endLifecycleV2Session('unmount')).toBe(false)
     expect(subscribeLifecycleV2WithSnapshot(() => {})).toBeNull()
   })
 
@@ -85,7 +85,7 @@ describe('shared lifecycle v2 session', () => {
     })
     publishLifecycleV2({ type: 'session_started', cwd: '/repo' })
     publishLifecycleV2({ type: 'session_ready' })
-    expect(endLifecycleV2Session('user_exit')).toBe(true)
+    expect(endLifecycleV2Session('unmount')).toBe(true)
 
     startLifecycleV2Session('s-2', {
       sink: (event) => second.push(event),
@@ -108,7 +108,7 @@ describe('shared lifecycle v2 session', () => {
     publishLifecycleV2({ type: 'session_started', cwd: '/repo' })
     publishLifecycleV2({ type: 'session_ready' })
     publishLifecycleV2({ type: 'prompt_accepted', turnId: 'turn-1' })
-    expect(endLifecycleV2Session('user_exit')).toBe(true)
+    expect(endLifecycleV2Session('unmount')).toBe(true)
     const count = events.length
     expect(
       publishLifecycleV2({ type: 'prompt_accepted', turnId: 'turn-2' }),
@@ -190,7 +190,7 @@ describe('shared lifecycle v2 session', () => {
       sink: (event) => events.push(event),
       now: clock(),
     })
-    expect(endLifecycleV2Session('user_exit')).toBe(false)
+    expect(endLifecycleV2Session('unmount')).toBe(false)
     expect(currentLifecycleV2Session()).toBeNull()
     expect(events).toEqual([])
   })
@@ -298,7 +298,7 @@ describe('shared lifecycle v2 session', () => {
     expect(snapshot?.state).toBe('working')
     expect(snapshot?.seq).toBe(events[events.length - 1]!.seq)
     publishLifecycleV2({ type: 'turn_started', turnId: 'turn-1' })
-    publishLifecycleV2({ type: 'session_ended', reason: 'user_exit' })
+    publishLifecycleV2({ type: 'session_ended', reason: 'unmount' })
     expect(late[0]?.seq).toBe((snapshot?.seq ?? 0) + 1)
     expect(
       validateLifecycleV2Stream([
