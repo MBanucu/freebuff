@@ -105,6 +105,25 @@ describe('admission blocker mappings', () => {
     expect(validateLifecycleV2Stream(events).ok).toBe(true)
   })
 
+  test('validator rejects admission_dismissed without an active blocker', () => {
+    const events = startReadySession()
+    const invalid = [
+      ...events,
+      {
+        schema_version: 2,
+        seq: events.at(-1)!.seq + 1,
+        ts: baseTs + 9999,
+        sessionId: 's-1',
+        type: 'admission_dismissed',
+      },
+    ]
+    const validation = validateLifecycleV2Stream(invalid)
+    expect(validation.ok).toBe(false)
+    expect(
+      validation.errors.some((error) => error.includes('admission_dismissed')),
+    ).toBe(true)
+  })
+
   test('gate kinds map session_superseded by reason and skip request-only errors', () => {
     expect(admissionBlockerForGate('session_expired')).toEqual({
       type: 'session_expired_error',

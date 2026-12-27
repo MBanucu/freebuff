@@ -159,10 +159,14 @@ export function useFreebuffChatAdmission(enabled: boolean) {
   // is dismissed or resolved, clear the active blocker so a later blocker can
   // be published.
   useEffect(() => {
+    const previous = previousFailedStatusRef.current
+    // Dismiss the previous modal's blocker when it closes or changes directly
+    // to a different failed status, so the new blocker is not suppressed.
+    if (previous && previous !== failedStatus) {
+      publishAdmissionDismissed()
+    }
     if (failedStatus) {
       publishAdmissionBlocker(admissionBlockerForStatus(failedStatus))
-    } else if (previousFailedStatusRef.current) {
-      publishAdmissionDismissed()
     }
     previousFailedStatusRef.current = failedStatus
   }, [failedStatus])

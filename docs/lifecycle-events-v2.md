@@ -121,6 +121,11 @@ stream and with the next `seq`. No other `state_changed` is emitted.
    or `cancelled` if it ends while blocked.
 7. `state_changed` matches the reducer projection at that point.
 
+A successful run that finishes while a question block is still open emits
+`turn_resumed` and then `turn_completed(done)`, so a stale block does not
+change a successful outcome to `error`. The full validator rejects
+`admission_dismissed` unless an admission blocker is active.
+
 The CLI mints `turnId` at prompt acceptance (queue entry, or send entry for a
 direct send) through `lifecycle/turn-id.ts`. It is a dedicated id, separate
 from `aiMessageId` and `runOwnerId`, and requeue preserves it.

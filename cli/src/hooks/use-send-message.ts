@@ -11,6 +11,7 @@ import { resolveTurnId } from '../lifecycle/turn-id'
 import {
   publishPromptAccepted,
   publishTurnCompleted,
+  publishTurnCompletedDone,
   publishTurnStarted,
   type TurnCompletionOutcome,
 } from '../lifecycle/turn-events'
@@ -573,9 +574,13 @@ export const useSendMessage = ({
       let userTurnCompleted = false
       const completeUserTurn = (outcome: TurnCompletionOutcome): boolean => {
         if (sponsored || wake || userTurnCompleted) return false
-        // Latch only on success so a refused completion (for example done
-        // while a question block is still active) is retried by the fallback.
-        const published = publishTurnCompleted(turnId, outcome)
+        // A successful run resolves a stale question block before completing,
+        // so it still records done. Latch only on success so any refused
+        // completion is retried by the finally fallback.
+        const published =
+          outcome === 'done'
+            ? publishTurnCompletedDone(turnId)
+            : publishTurnCompleted(turnId, outcome)
         if (published) userTurnCompleted = true
         return published
       }

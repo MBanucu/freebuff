@@ -485,10 +485,18 @@ export function validateLifecycleV2Stream(
     }
 
     const previousState = projection.state
+    const previousAdmissionBlocker = projection.admissionBlocker
     const applied = applyLifecycleV2Event(projection, event)
     projection = applied.projection
 
     switch (event.type) {
+      case 'admission_dismissed':
+        if (previousAdmissionBlocker === null) {
+          errors.push(
+            `${where}: admission_dismissed without an active admission blocker`,
+          )
+        }
+        break
       case 'session_ready':
         readySeen = true
         break

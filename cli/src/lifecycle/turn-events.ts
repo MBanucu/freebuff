@@ -191,6 +191,21 @@ export function publishTurnCompleted(
 }
 
 /**
+ * Completes a successful turn. If a stale question block is still open when
+ * the run finishes, it resumes the turn first so the outcome stays done
+ * instead of falling back to error.
+ */
+export function publishTurnCompletedDone(turnId: string): boolean {
+  if (!turnId || !syncAuthority()) return false
+  if (blocked.has(turnId)) {
+    const resumed = publishLifecycleV2({ type: 'turn_resumed', turnId })
+    if (!resumed) return false
+    blocked.delete(turnId)
+  }
+  return publishTurnCompleted(turnId, 'done')
+}
+
+/**
  * Cancels an accepted queued turn that is dropped before it starts. Refuses
  * to cancel a started turn; discards a pending marker that was never accepted.
  */

@@ -8,6 +8,7 @@ import {
   publishQueuedTurnCancelled,
   publishTurnBlocked,
   publishTurnCompleted,
+  publishTurnCompletedDone,
   publishTurnResumed,
   publishTurnStarted,
   resetTurnEventTrackingForTests,
@@ -308,6 +309,24 @@ describe('turn event emit points', () => {
     expect(
       types(events).filter((type) => type.startsWith('turn_completed')),
     ).toEqual(['turn_completed:error'])
+    expect(validateLifecycleV2Stream(events).ok).toBe(true)
+  })
+
+  test('a successful completion resolves a stale question block and stays done', () => {
+    const events = startReadySession()
+    expect(publishPromptAccepted('turn-d')).toBe(true)
+    expect(publishTurnStarted('turn-d')).toBe(true)
+    expect(publishTurnBlocked('turn-d', 'question')).toBe(true)
+    // The strict helper refuses done while blocked; the resolving helper clears
+    // the stale block first and records the successful outcome.
+    expect(publishTurnCompleted('turn-d', 'done')).toBe(false)
+    expect(publishTurnCompletedDone('turn-d')).toBe(true)
+    expect(publishTurnCompletedDone('turn-d')).toBe(false)
+    expect(currentActiveTurnId()).toBeUndefined()
+    expect(types(events)).toContain('turn_resumed')
+    expect(
+      types(events).filter((type) => type.startsWith('turn_completed')),
+    ).toEqual(['turn_completed:done'])
     expect(validateLifecycleV2Stream(events).ok).toBe(true)
   })
 
