@@ -64,6 +64,7 @@ export function createLifecycleV2SocketTransport(
   let socket: TransportSocket | null = null
   let subscription: (() => void) | null = null
   let retryTimer: ReturnType<typeof setTimeout> | null = null
+  let clearPendingQueue: (() => void) | null = null
 
   const createSocket =
     options.createSocket ??
@@ -97,6 +98,7 @@ export function createLifecycleV2SocketTransport(
   const fail = (current: TransportSocket) => {
     if (socket !== current) return
     const wasCurrent = socket === current
+    clearPendingQueue?.()
     detach()
     socket = null
     try {
@@ -117,9 +119,19 @@ export function createLifecycleV2SocketTransport(
       return
     }
     socket = current
+    let connected = false
+    const queue: string[] = []
+    clearPendingQueue = () => {
+      queue.length = 0
+      clearPendingQueue = null
+    }
 
     const writeLine = (line: string) => {
       if (socket !== current) return
+      if (!connected) {
+        queue.push(line)
+        return
+      }
       try {
         current.write(line)
       } catch {
@@ -132,6 +144,7 @@ export function createLifecycleV2SocketTransport(
       // Do not attach to a stream that already ended or switched sessions, and
       // stop retrying for this session instead of reconnecting to it forever.
       if (currentLifecycleV2Session()?.sessionId !== targetSessionId) {
+        queue.length = 0
         clearRetry()
         sessionId = null
         detach()
@@ -141,18 +154,11 @@ export function createLifecycleV2SocketTransport(
         } catch {}
         return
       }
+      connected = true
       retryDelayMs = baseDelay
       try {
-        const connection = connectLifecycleV2Transport(
-          targetSessionId,
-          writeLine,
-          { hello: hello() },
-        )
-        if (socket !== current) {
-          connection.dispose()
-          return
-        }
-        subscription = connection.dispose
+        for (const line of queue) current.write(line)
+        queue.length = 0
       } catch {
         fail(current)
       }
@@ -160,14 +166,46 @@ export function createLifecycleV2SocketTransport(
     current.on('error', () => fail(current))
     current.on('close', () => {
       if (socket !== current) return
+      queue.length = 0
       detach()
       socket = null
       scheduleRetry()
     })
+
+    // Subscribe before the socket connect callback and queue writes until it
+    // fires, so events published right after connect() follow the snapshot
+    // instead of being missed.
+    // Do not attach to a stream that already ended or switched sessions, and
+    // stop retrying for this session instead of reconnecting to it forever.
+    if (currentLifecycleV2Session()?.sessionId !== targetSessionId) {
+      clearRetry()
+      sessionId = null
+      detach()
+      socket = null
+      try {
+        current.destroy()
+      } catch {}
+      return
+    }
+    try {
+      const connection = connectLifecycleV2Transport(
+        targetSessionId,
+        writeLine,
+        { hello: hello() },
+      )
+      if (socket !== current) {
+        connection.dispose()
+        return
+      }
+      subscription = connection.dispose
+    } catch {
+      fail(current)
+    }
   }
 
   return {
     connect(nextSessionId) {
+      clearPendingQueue?.()
       detach()
       clearRetry()
       const previous = socket
@@ -187,6 +225,7 @@ export function createLifecycleV2SocketTransport(
     },
     close() {
       sessionId = null
+      clearPendingQueue?.()
       clearRetry()
       detach()
       const current = socket
