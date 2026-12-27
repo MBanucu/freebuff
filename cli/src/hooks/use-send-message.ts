@@ -8,7 +8,12 @@ import {
   isCloudCompactPrompt,
 } from '@codebuff/common/desktop-cloud/compact'
 import { resolveTurnId } from '../lifecycle/turn-id'
-import { publishPromptAccepted } from '../lifecycle/turn-events'
+import {
+  publishPromptAccepted,
+  publishTurnCompleted,
+  publishTurnStarted,
+  type TurnCompletionOutcome,
+} from '../lifecycle/turn-events'
 import { capturePendingAttachments } from '../utils/pending-attachments'
 import { getSystemMessage } from '../utils/message-history'
 import { randomUUID } from 'node:crypto'
@@ -564,8 +569,17 @@ export const useSendMessage = ({
         )
       }
 
+      // Lifecycle v2 turn completion is published once for each user turn.
+      let userTurnCompleted = false
+      const completeUserTurn = (outcome: TurnCompletionOutcome) => {
+        if (sponsored || wake || userTurnCompleted) return
+        userTurnCompleted = true
+        publishTurnCompleted(turnId, outcome)
+      }
+
       const releaseIfStopped = (): boolean => {
         if (!abortController.signal.aborted) return false
+        completeUserTurn('cancelled')
         releaseRunOwnership()
         settleSponsored(true)
         return true
@@ -581,6 +595,7 @@ export const useSendMessage = ({
       }
 
       const finishPreflight = () => {
+        completeUserTurn('cancelled')
         resetEarlyReturnState({
           setCanProcessQueue,
           updateChainInProgress,
@@ -819,6 +834,7 @@ export const useSendMessage = ({
         setStreamingAgents,
       })
       streamingStarted = true
+      if (!sponsored && !wake) publishTurnStarted(turnId)
       setStreamStatus('waiting')
       // Combine auto-collapse and AI message addition into single atomic update
       // to prevent flicker from intermediate render states
@@ -1256,6 +1272,13 @@ export const useSendMessage = ({
             ...prev,
             getSystemMessage(compactOutcome(compactRun)),
           ])
+        if (!abortController.signal.aborted) {
+          completeUserTurn(
+            runState.output && runState.output.type !== 'error'
+              ? 'done'
+              : 'error',
+          )
+        }
         handleRunCompletion({
           runState,
           actualCredits,
@@ -1300,6 +1323,7 @@ export const useSendMessage = ({
         // streamRefs) so a newer run's reset() can't clear this flag.
         if (!abortController.signal.aborted) {
           dropCopiesIfRefused(error)
+          completeUserTurn('error')
           handleRunError({
             error,
             timerController,
@@ -1338,6 +1362,11 @@ export const useSendMessage = ({
           logger.debug({ error }, '[send-message] Ignoring error after abort')
         }
       } finally {
+        if (!userTurnCompleted) {
+          completeUserTurn(
+            abortController.signal.aborted ? 'cancelled' : 'error',
+          )
+        }
         // Close the steering mailbox. Anything the run never drained was
         // submitted after its last step boundary; retract its push-time
         // bubble (the requeued send mints its own at dequeue) and requeue it

@@ -123,6 +123,34 @@ export function publishTurnStarted(turnId: string): boolean {
   return published
 }
 
+export type TurnCompletionOutcome = 'done' | 'error' | 'cancelled'
+
+/**
+ * Completes a started turn as done or error, or cancels an accepted turn that
+ * never started. Done and error require a started turn.
+ */
+export function publishTurnCompleted(
+  turnId: string,
+  outcome: TurnCompletionOutcome,
+): boolean {
+  if (!turnId) return false
+  const hasSession = syncAuthority()
+  if (completed.has(turnId)) return false
+  if (outcome !== 'cancelled' && !started.has(turnId)) return false
+  if (!hasSession || !accepted.has(turnId)) return false
+  const published = publishLifecycleV2({
+    type: 'turn_completed',
+    turnId,
+    outcome,
+  })
+  if (published) {
+    completed.add(turnId)
+    queued.delete(turnId)
+    pendingQueued.delete(turnId)
+  }
+  return published
+}
+
 /**
  * Cancels an accepted queued turn that is dropped before it starts. Refuses
  * to cancel a started turn; discards a pending marker that was never accepted.

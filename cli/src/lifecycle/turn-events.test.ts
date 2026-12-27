@@ -5,6 +5,7 @@ import {
   publishPromptAccepted,
   publishPromptQueued,
   publishQueuedTurnCancelled,
+  publishTurnCompleted,
   publishTurnStarted,
   resetTurnEventTrackingForTests,
 } from './turn-events'
@@ -191,6 +192,35 @@ describe('turn event emit points', () => {
     expect(publishTurnStarted('turn-a')).toBe(true)
     expect(publishQueuedTurnCancelled('turn-a')).toBe(false)
     expect(types(events)).not.toContain('turn_completed:cancelled')
+    expect(validateLifecycleV2Stream(events).ok).toBe(true)
+  })
+
+  test('started turn completes as done or error, and done/error require start', () => {
+    const events = startReadySession()
+    expect(publishPromptAccepted('turn-a')).toBe(true)
+    expect(publishTurnCompleted('turn-a', 'done')).toBe(false)
+    expect(publishTurnCompleted('turn-a', 'error')).toBe(false)
+    // Cancelling a never-started accepted turn is still allowed.
+    expect(publishTurnCompleted('turn-a', 'cancelled')).toBe(true)
+    expect(publishTurnCompleted('turn-a', 'cancelled')).toBe(false)
+
+    expect(publishPromptAccepted('turn-b')).toBe(true)
+    expect(publishTurnStarted('turn-b')).toBe(true)
+    expect(publishTurnCompleted('turn-b', 'done')).toBe(true)
+    expect(publishTurnCompleted('turn-b', 'done')).toBe(false)
+
+    expect(publishPromptAccepted('turn-c')).toBe(true)
+    expect(publishTurnStarted('turn-c')).toBe(true)
+    expect(publishTurnCompleted('turn-c', 'error')).toBe(true)
+    expect(publishTurnCompleted('turn-c', 'cancelled')).toBe(false)
+
+    expect(
+      types(events).filter((type) => type.startsWith('turn_completed')),
+    ).toEqual([
+      'turn_completed:cancelled',
+      'turn_completed:done',
+      'turn_completed:error',
+    ])
     expect(validateLifecycleV2Stream(events).ok).toBe(true)
   })
 

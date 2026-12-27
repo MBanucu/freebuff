@@ -9,6 +9,11 @@ import {
 import { useFreebuffSessionStore } from '../state/freebuff-session-store'
 import { emit } from './emitter'
 import type { LifecycleState, SessionStartedEvent } from './events'
+import {
+  endLifecycleV2Session,
+  publishLifecycleV2,
+  startLifecycleV2Session,
+} from './v2-session'
 
 export interface LifecycleWireOpts {
   cwd: () => string
@@ -108,13 +113,14 @@ export function buildSessionStartedEvent(
 
 /**
  * Minimal, consumer-neutral lifecycle wiring derived only from observable
- * store state (chat store + free-session store). It does not touch the
- * message queue internals and adds no pre-renderer signal handlers.
+ * store state (chat store + free-session store) plus the v2 session facts
+ * published here. It does not touch the message queue internals and adds no
+ * pre-renderer signal handlers.
  *
- * Parity gaps (honest, not emitted here): prompt_accepted, turn_started,
- * turn_blocked, turn_resumed, and turn_completed. Their turn ids live in
- * the send/queue layer, which this wiring must not touch, and no truthful
- * turn id can be derived from store state alone.
+ * The v2 session authority is started per chat session and receives
+ * session_started, session_ready and session_ended; prompt and turn facts
+ * come from the queue/send/ask-user emit points. v1 events stay additive for
+ * the deployed consumer.
  */
 export function useLifecycleWire(opts: LifecycleWireOpts): void {
   const optsRef = useRef(opts)
@@ -129,6 +135,7 @@ export function useLifecycleWire(opts: LifecycleWireOpts): void {
   const prevSessionStatus = useRef<string | undefined>(undefined)
   const readyEmittedFor = useRef<string | undefined>(undefined)
   const prevCoarseState = useRef<LifecycleState | undefined>(undefined)
+  const v2StartedSessionId = useRef<string | undefined>(undefined)
 
   const observe = () => {
     const chat = useChatStore.getState()
@@ -142,6 +149,18 @@ export function useLifecycleWire(opts: LifecycleWireOpts): void {
       readyEmittedFor.current = undefined
       prevCoarseState.current = undefined
       emit(buildSessionStartedEvent(sessionId, optsRef.current.cwd(), model))
+      if (v2StartedSessionId.current !== sessionId) {
+        // Starts a fresh v2 authority (ending any previous session's stream) and
+        // publishes session_started once. A model change below only re-reports
+        // v1 metadata and never repeats v2 session_started.
+        startLifecycleV2Session(sessionId)
+        v2StartedSessionId.current = sessionId
+        publishLifecycleV2({
+          type: 'session_started',
+          cwd: optsRef.current.cwd(),
+          ...(model ? { model } : {}),
+        })
+      }
     } else if (
       sessionId &&
       startedSessionId.current === sessionId &&
@@ -166,6 +185,9 @@ export function useLifecycleWire(opts: LifecycleWireOpts): void {
         sessionId: startedSessionId.current,
         reason: `status: ${status}`,
       })
+      if (v2StartedSessionId.current === startedSessionId.current) {
+        endLifecycleV2Session(`status: ${status}`)
+      }
     }
     prevSessionStatus.current = status
 
@@ -176,6 +198,9 @@ export function useLifecycleWire(opts: LifecycleWireOpts): void {
     ) {
       readyEmittedFor.current = sessionId
       emit({ type: 'session_ready', sessionId })
+      if (v2StartedSessionId.current === sessionId) {
+        publishLifecycleV2({ type: 'session_ready' })
+      }
     }
 
     const next = deriveLifecycleState({
@@ -228,6 +253,9 @@ export function useLifecycleWire(opts: LifecycleWireOpts): void {
           sessionId: startedSessionId.current,
           reason: 'unmount',
         })
+      }
+      if (v2StartedSessionId.current) {
+        endLifecycleV2Session('unmount')
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
