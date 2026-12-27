@@ -35,6 +35,7 @@ export type LifecycleV2Draft =
   | { type: 'hours_paywall' }
   | { type: 'admission_error' }
   | { type: 'session_expired_error' }
+  | { type: 'admission_dismissed' }
 
 export type LifecycleV2Listener = (event: LifecycleV2Event) => void
 
@@ -219,6 +220,11 @@ export function createLifecycleV2Authority(
         completed.add(draft.turnId)
         blocked.delete(draft.turnId)
         queued.delete(draft.turnId)
+        emit(draft)
+        return true
+      case 'admission_dismissed':
+        if (!projection.ready || projection.admissionBlocker === null)
+          return false
         emit(draft)
         return true
       default:

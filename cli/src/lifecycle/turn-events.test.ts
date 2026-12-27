@@ -294,6 +294,23 @@ describe('turn event emit points', () => {
     expect(validateLifecycleV2Stream(events).ok).toBe(true)
   })
 
+  test('a refused done while blocked does not suppress the fallback completion', () => {
+    const events = startReadySession()
+    expect(publishPromptAccepted('turn-b')).toBe(true)
+    expect(publishTurnStarted('turn-b')).toBe(true)
+    expect(publishTurnBlocked('turn-b', 'question')).toBe(true)
+    // A done completion while still blocked is refused, then a fallback error
+    // completion is still accepted and closes the turn.
+    expect(publishTurnCompleted('turn-b', 'done')).toBe(false)
+    expect(publishTurnCompleted('turn-b', 'error')).toBe(true)
+    expect(publishTurnCompleted('turn-b', 'error')).toBe(false)
+    expect(currentActiveTurnId()).toBeUndefined()
+    expect(
+      types(events).filter((type) => type.startsWith('turn_completed')),
+    ).toEqual(['turn_completed:error'])
+    expect(validateLifecycleV2Stream(events).ok).toBe(true)
+  })
+
   test('queued cancellation validates in a full session ending', () => {
     const events = startReadySession()
     expect(publishPromptAccepted('turn-a')).toBe(true)

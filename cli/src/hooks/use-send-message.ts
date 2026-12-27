@@ -571,10 +571,13 @@ export const useSendMessage = ({
 
       // Lifecycle v2 turn completion is published once for each user turn.
       let userTurnCompleted = false
-      const completeUserTurn = (outcome: TurnCompletionOutcome) => {
-        if (sponsored || wake || userTurnCompleted) return
-        userTurnCompleted = true
-        publishTurnCompleted(turnId, outcome)
+      const completeUserTurn = (outcome: TurnCompletionOutcome): boolean => {
+        if (sponsored || wake || userTurnCompleted) return false
+        // Latch only on success so a refused completion (for example done
+        // while a question block is still active) is retried by the fallback.
+        const published = publishTurnCompleted(turnId, outcome)
+        if (published) userTurnCompleted = true
+        return published
       }
 
       const releaseIfStopped = (): boolean => {

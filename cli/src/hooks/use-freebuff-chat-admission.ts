@@ -6,7 +6,9 @@ import {
 import { formatFreebuffHardBlockedPrivacySignals } from '@codebuff/common/util/freebuff-privacy'
 import {
   admissionBlockerForStatus,
+  admissionFailureStatus,
   publishAdmissionBlocker,
+  publishAdmissionDismissed,
 } from '../lifecycle/admission-blockers'
 
 import {
@@ -113,10 +115,7 @@ export async function beginFreebuffChatAdmission(admission: ChatAdmission) {
 
 /** A session request's failure as `admission_status` (`^[a-z_]+$`, no HTTP code). */
 function sessionFailureStatus(failure: FreebuffSessionFailure): string {
-  if (failure.type === 'timeout') return 'request_timeout'
-  if (failure.type === 'http')
-    return failure.statusCode >= 500 ? 'server_error' : 'request_refused'
-  return 'request_failed'
+  return admissionFailureStatus(failure)
 }
 
 /** A turn is running: its stream is live or its chain is still in progress. */
@@ -153,11 +152,19 @@ export function useFreebuffChatAdmission(enabled: boolean) {
   const failure = useFreebuffSessionStore((s) => s.failure)
   const failedStatus =
     admission?.phase === 'failed' ? admission.status : undefined
+  const previousFailedStatusRef = useRef<string | undefined>(undefined)
 
   // Report each admission failure/modal as one lifecycle v2 blocker. The
-  // authority ignores a duplicate while one blocker is already active.
+  // authority ignores a duplicate while one is already active. When the modal
+  // is dismissed or resolved, clear the active blocker so a later blocker can
+  // be published.
   useEffect(() => {
-    publishAdmissionBlocker(admissionBlockerForStatus(failedStatus))
+    if (failedStatus) {
+      publishAdmissionBlocker(admissionBlockerForStatus(failedStatus))
+    } else if (previousFailedStatusRef.current) {
+      publishAdmissionDismissed()
+    }
+    previousFailedStatusRef.current = failedStatus
   }, [failedStatus])
 
   useEffect(() => {

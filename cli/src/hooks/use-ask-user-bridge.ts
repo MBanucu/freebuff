@@ -99,7 +99,10 @@ export function useAskUserBridge() {
     })
     return () => {
       unsubscribe()
-      blockedTurnRef.current = null
+      if (blockedTurnRef.current) {
+        publishTurnResumed(blockedTurnRef.current)
+        blockedTurnRef.current = null
+      }
     }
   }, [setAskUserState])
 

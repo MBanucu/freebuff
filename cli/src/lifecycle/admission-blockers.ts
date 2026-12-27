@@ -18,6 +18,21 @@ export type AdmissionBlocker = Extract<
   | { type: 'session_expired_error' }
 >
 
+/** A session request failure as its admission status string. */
+export function admissionFailureStatus(failure: {
+  type: string
+  statusCode?: number
+}): string {
+  if (failure.type === 'purchase_claim_released') {
+    return 'purchase_claim_released'
+  }
+  if (failure.type === 'timeout') return 'request_timeout'
+  if (failure.type === 'http') {
+    return (failure.statusCode ?? 0) >= 500 ? 'server_error' : 'request_refused'
+  }
+  return 'request_failed'
+}
+
 /** Admission UI failure status → blocker fact. */
 export function admissionBlockerForStatus(
   status: string | undefined,
@@ -28,6 +43,7 @@ export function admissionBlockerForStatus(
     case 'paywall':
       return { type: 'hours_paywall' }
     case 'superseded':
+    case 'purchase_claim_released':
       return { type: 'released_session' }
     case 'session_expired':
     case 'expired':
@@ -72,4 +88,9 @@ export function publishAdmissionBlocker(
 ): boolean {
   if (!blocker) return false
   return publishLifecycleV2(blocker)
+}
+
+/** Clears the active admission blocker when its modal is dismissed/resolved. */
+export function publishAdmissionDismissed(): boolean {
+  return publishLifecycleV2({ type: 'admission_dismissed' })
 }

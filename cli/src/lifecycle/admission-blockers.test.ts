@@ -3,7 +3,9 @@ import { beforeEach, describe, expect, test } from 'bun:test'
 import {
   admissionBlockerForGate,
   admissionBlockerForStatus,
+  admissionFailureStatus,
   publishAdmissionBlocker,
+  publishAdmissionDismissed,
 } from './admission-blockers'
 import {
   publishLifecycleV2,
@@ -59,6 +61,48 @@ describe('admission blocker mappings', () => {
       type: 'admission_error',
     })
     expect(admissionBlockerForStatus(undefined)).toBeNull()
+  })
+
+  test('purchase_claim_released failure maps to the released_session blocker', () => {
+    const status = admissionFailureStatus({ type: 'purchase_claim_released' })
+    expect(status).toBe('purchase_claim_released')
+    expect(admissionBlockerForStatus(status)).toEqual({
+      type: 'released_session',
+    })
+    // Ordinary failure types keep their existing statuses.
+    expect(admissionFailureStatus({ type: 'timeout' })).toBe('request_timeout')
+    expect(admissionFailureStatus({ type: 'http', statusCode: 503 })).toBe(
+      'server_error',
+    )
+    expect(admissionFailureStatus({ type: 'other' })).toBe('request_failed')
+  })
+
+  test('dismissing a blocker returns to idle and allows a later blocker', () => {
+    const events = startReadySession()
+    expect(
+      publishAdmissionBlocker(admissionBlockerForStatus('rate_limited')),
+    ).toBe(true)
+    expect(
+      events.some(
+        (event) => event.type === 'state_changed' && event.state === 'blocked',
+      ),
+    ).toBe(true)
+
+    expect(publishAdmissionDismissed()).toBe(true)
+    expect(publishAdmissionDismissed()).toBe(false)
+    expect(
+      events.some(
+        (event) => event.type === 'state_changed' && event.state === 'idle',
+      ),
+    ).toBe(true)
+
+    // A different blocker is accepted after the previous modal is dismissed.
+    expect(publishAdmissionBlocker({ type: 'session_expired_error' })).toBe(
+      true,
+    )
+    expect(types(events)).toContain('admission_dismissed')
+    expect(types(events)).toContain('session_expired_error')
+    expect(validateLifecycleV2Stream(events).ok).toBe(true)
   })
 
   test('gate kinds map session_superseded by reason and skip request-only errors', () => {

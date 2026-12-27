@@ -52,6 +52,12 @@ A stream carries exactly one `sessionId`. A new session is a new stream.
 | `hours_paywall`         | —                                                      | Hours paywall is shown.                                    |
 | `admission_error`       | —                                                      | Admission failed and needs a model choice.                 |
 | `session_expired_error` | —                                                      | Session-expired error panel is shown.                      |
+| `admission_dismissed`   | —                                                      | The admission modal is dismissed or resolved.              |
+
+`admission_dismissed` clears the active admission blocker when the modal or
+admission prompt goes away, so the session returns to `idle` (or `working` if
+turns are open) and a later blocker can be reported. It is ignored when no
+admission blocker is active.
 
 `state_changed` is not a fact. Its payload is `state`: `idle` \| `working` \|
 `blocked`.
@@ -155,7 +161,7 @@ the subscription through `authority.subscribeWithSnapshot(listener)`.
 ## Golden fixtures
 
 `cli/src/lifecycle/fixtures/lifecycle-v2.golden.json` is the versioned fixture
-file (`schema_version: 2`, `fixture_revision: 2`, `checksum: "sha256:..."`).
+file (`schema_version: 2`, `fixture_revision: 3`, `checksum: "sha256:..."`).
 It contains these sequences with full v2 events, `expected_final_state` and
 `final_snapshot`:
 
@@ -164,6 +170,7 @@ It contains these sequences with full v2 events, `expected_final_state` and
 - `modal_block`
 - `release`
 - `retry`
+- `admission_dismiss`
 - `cancellation`
 - `cancellation_while_blocked`
 - `queued_cancel`
