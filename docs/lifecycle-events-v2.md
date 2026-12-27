@@ -1,13 +1,16 @@
 # Lifecycle Events v2 — single ordered fact spine
 
-Status: frozen contract, additive to v1 (`docs/lifecycle-events.md`). Emit
-points are wired; the v2 socket transport is opt-in
-(`FREEBUFF_LIFECYCLE_V2=1`) and the default v1 transport and hello are
-unchanged.
+Status: versioned contract (`schema_version: 2`), additive to v1
+(`docs/lifecycle-events.md`). Emit points are wired; the v2 socket transport
+is opt-in (`FREEBUFF_LIFECYCLE_V2=1`) and the default v1 transport and hello
+are unchanged.
 
 Contract revision 5 keeps `schema_version: 2` and makes events and states
 fine-grained: one admission blocker event per cause, a typed `session_ended`
-reason, and blocked state values that name their cause.
+reason, and blocked state values that name their cause. Revision 5 renames
+events and state values within `schema_version: 2`, so consumers cannot detect
+it from `schema_version` alone; update consumers (for example the herdr plugin)
+before a revision 5 core runs on a v2 stream.
 
 ## Decision record
 
@@ -76,7 +79,11 @@ may also carry it.
 `admission_dismissed` clears the active admission blocker when the modal or
 admission prompt goes away, so the session returns to `idle` (or `working` if
 turns are open) and a later blocker can be reported. It is ignored when no
-admission blocker is active.
+admission blocker is active. When the status changes within the same blocker
+type but its payload differs (for example `hours_paywall` reason `rate_limited`
+to `paywall`, or a new `admission_error` `code`), core emits `admission_dismissed`
+and then the new blocker event, so the stream never keeps a stale `reason` or
+`code`.
 
 `state_changed` is not a fact. Its payload is `state`. Besides `idle` and
 `working`, a blocked state names its cause: `blocked_question`,
@@ -123,9 +130,10 @@ Rules:
 4. `working`: at least one accepted turn is open (`prompt_accepted` not yet
    completed), or a prompt is queued.
 5. `idle`: otherwise, after `session_ready`.
-6. An admission blocker clears on the next non-blocker fact (`prompt_accepted`,
-   `prompt_queued`, `turn_started`, `turn_resumed`, `session_ready`). It is not
-   a separate "cleared" event.
+6. An admission blocker clears on `admission_dismissed` or on the next
+   non-blocker fact (`prompt_accepted`, `prompt_queued`, `turn_started`,
+   `turn_resumed`, `session_ready`). No blocker-specific "cleared" event
+   exists.
 7. `session_ended` is terminal and emits no `state_changed` after it; the
    snapshot after session end reports `idle`.
 

@@ -122,22 +122,31 @@ export function publishAdmissionDismissed(): boolean {
   return publishLifecycleV2({ type: 'admission_dismissed' })
 }
 
+/** Full payload key: type plus `reason` or `code` when the blocker has one. */
+function blockerKey(blocker: AdmissionBlocker | null): string | null {
+  if (!blocker) return null
+  if ('reason' in blocker) return `${blocker.type}:${blocker.reason}`
+  if ('code' in blocker) return `${blocker.type}:${blocker.code}`
+  return blocker.type
+}
+
 /**
  * Advances the blocker published by one source as its failed status changes.
- * Two statuses that map to the same blocker type do not dismiss and republish,
- * so there is no transient idle and no duplicate block. `previous` is only the
- * blocker this source actually published, so clearing it never dismisses a
- * different active blocker.
+ * Only a genuinely identical blocker payload (type plus `reason` or `code`)
+ * is suppressed. When the payload differs, the old blocker is dismissed and
+ * the new one published, so the stream never keeps a stale `reason`/`code`.
+ * `previous` is only the blocker this source actually published, so clearing
+ * it never dismisses a different active blocker.
  */
 export function syncAdmissionBlocker(
   previous: AdmissionBlocker | null,
   failedStatus: string | undefined,
 ): AdmissionBlocker | null {
   const next = admissionBlockerForStatus(failedStatus)
-  const previousKind = previous?.type ?? null
-  const nextKind = next?.type ?? null
-  if (previous && previousKind !== nextKind) publishAdmissionDismissed()
+  const previousKey = blockerKey(previous)
+  const nextKey = blockerKey(next)
+  if (previous && previousKey !== nextKey) publishAdmissionDismissed()
   if (!next) return null
-  if (previousKind === nextKind) return previous
+  if (previousKey === nextKey) return previous
   return publishAdmissionBlocker(next) ? next : null
 }

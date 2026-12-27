@@ -142,29 +142,74 @@ describe('admission blocker mappings', () => {
     ).toBe(true)
   })
 
-  test('statuses mapping to the same blocker do not dismiss or republish', () => {
+  test('identical blocker payloads do not dismiss or republish', () => {
     const events = startReadySession()
     let current = syncAdmissionBlocker(null, 'rate_limited')
-    expect(current?.type).toBe('hours_paywall')
+    expect(current).toEqual({ type: 'hours_paywall', reason: 'rate_limited' })
     const before = events.length
-    // paywall maps to the same hours_paywall blocker: no transient idle.
-    current = syncAdmissionBlocker(current, 'paywall')
-    expect(current?.type).toBe('hours_paywall')
+    // Same status again: identical payload, no new event.
+    current = syncAdmissionBlocker(current, 'rate_limited')
+    expect(current).toEqual({ type: 'hours_paywall', reason: 'rate_limited' })
     expect(events.length).toBe(before)
-    expect(types(events).filter((type) => type === 'hours_paywall')).toEqual([
-      'hours_paywall',
-    ])
-    expect(
-      types(events).filter((type) => type === 'admission_dismissed'),
-    ).toEqual([])
 
-    // Dismiss returns to idle; a later different blocker is accepted.
+    // Dismiss returns to idle; two statuses with the same payload suppress.
     current = syncAdmissionBlocker(current, undefined)
     expect(current).toBeNull()
     expect(types(events)).toContain('admission_dismissed')
     current = syncAdmissionBlocker(current, 'session_expired')
-    expect(current?.type).toBe('session_expired')
-    expect(types(events)).toContain('session_expired')
+    expect(current).toEqual({ type: 'session_expired' })
+    const afterExpired = events.length
+    // `expired` maps to the same session_expired blocker payload.
+    current = syncAdmissionBlocker(current, 'expired')
+    expect(current).toEqual({ type: 'session_expired' })
+    expect(events.length).toBe(afterExpired)
+    expect(validateLifecycleV2Stream(events).ok).toBe(true)
+  })
+
+  test('same-type payload changes dismiss and republish the new detail', () => {
+    const events = startReadySession()
+    let current = syncAdmissionBlocker(null, 'rate_limited')
+    expect(current).toEqual({ type: 'hours_paywall', reason: 'rate_limited' })
+    // rate_limited -> paywall: dismiss then publish the paywall reason.
+    current = syncAdmissionBlocker(current, 'paywall')
+    expect(current).toEqual({ type: 'hours_paywall', reason: 'paywall' })
+    const paywallEvents = events.filter(
+      (event) => event.type === 'hours_paywall',
+    )
+    expect(
+      paywallEvents.map((event) => (event as { reason?: string }).reason),
+    ).toEqual(['rate_limited', 'paywall'])
+    expect(
+      types(events).filter((type) => type === 'admission_dismissed'),
+    ).toEqual(['admission_dismissed'])
+    const dismissIndex = events.findIndex(
+      (event) => event.type === 'admission_dismissed',
+    )
+    const paywallIndex = events.findIndex(
+      (event) =>
+        event.type === 'hours_paywall' &&
+        (event as { reason?: string }).reason === 'paywall',
+    )
+    expect(dismissIndex).toBeGreaterThan(-1)
+    expect(paywallIndex).toBeGreaterThan(dismissIndex)
+    expect(validateLifecycleV2Stream(events).ok).toBe(true)
+
+    // Same for the admission_error fallback: a new raw code replaces the old.
+    current = syncAdmissionBlocker(current, undefined)
+    current = syncAdmissionBlocker(current, 'session_limit_reached')
+    expect(current).toEqual({
+      type: 'admission_error',
+      code: 'session_limit_reached',
+    })
+    current = syncAdmissionBlocker(current, 'other_uncatalogued_gate')
+    expect(current).toEqual({
+      type: 'admission_error',
+      code: 'other_uncatalogued_gate',
+    })
+    const codes = events
+      .filter((event) => event.type === 'admission_error')
+      .map((event) => (event as { code?: string }).code)
+    expect(codes).toEqual(['session_limit_reached', 'other_uncatalogued_gate'])
     expect(validateLifecycleV2Stream(events).ok).toBe(true)
   })
 
