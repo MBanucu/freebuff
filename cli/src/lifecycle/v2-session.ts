@@ -16,7 +16,7 @@ import {
   type LifecycleV2Draft,
   type LifecycleV2Listener,
 } from './v2-authority'
-import type { LifecycleV2Snapshot } from './v2'
+import type { LifecycleV2Event, LifecycleV2Snapshot } from './v2'
 
 export interface LifecycleV2SessionOptions {
   sink?: LifecycleV2Listener
@@ -109,6 +109,48 @@ export function subscribeLifecycleV2WithSnapshot(
 ): LifecycleV2Snapshot | null {
   if (!active || !active.authority.hasStarted()) return null
   return active.authority.subscribeWithSnapshot(listener)
+}
+
+export interface LifecycleV2TransportOptions {
+  now?: () => number
+  /** Hello line; defaults to additive v1 with supported v2 version. */
+  hello?: Record<string, unknown>
+}
+
+export interface LifecycleV2Connection {
+  snapshot: LifecycleV2Snapshot | null
+  dispose: () => void
+}
+
+/**
+ * Connects a transport in one synchronous call: subscribes, writes hello,
+ * then writes the snapshot (when the session has started) and future events.
+ * No await happens between subscribe and snapshot, so a reconnect cannot miss
+ * or duplicate an event and never emits a second session_started.
+ */
+export function connectLifecycleV2Transport(
+  sessionId: string,
+  writeLine: (line: string) => void,
+  options: LifecycleV2TransportOptions = {},
+): LifecycleV2Connection {
+  const authority = startLifecycleV2Session(sessionId, { now: options.now })
+  const send = (message: LifecycleV2Event | LifecycleV2Snapshot) =>
+    writeLine(`${JSON.stringify(message)}\n`)
+  const hello = options.hello ?? {
+    type: 'lifecycle_hello',
+    version: 1,
+    supported_versions: [1, 2],
+  }
+  writeLine(`${JSON.stringify(hello)}\n`)
+  if (!authority.hasStarted()) {
+    const dispose = authority.subscribe(send)
+    return { snapshot: null, dispose }
+  }
+  // Subscribe and snapshot in the same synchronous step (no await between).
+  const dispose = authority.subscribe(send)
+  const snapshot = authority.snapshot()
+  send(snapshot)
+  return { snapshot, dispose }
 }
 
 /** Test seam: forget the active session without emitting anything. */

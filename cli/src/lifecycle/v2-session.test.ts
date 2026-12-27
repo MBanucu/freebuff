@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 
 import {
+  connectLifecycleV2Transport,
   currentLifecycleV2Session,
   endLifecycleV2Session,
   publishLifecycleV2,
@@ -8,7 +9,11 @@ import {
   startLifecycleV2Session,
   subscribeLifecycleV2WithSnapshot,
 } from './v2-session'
-import { validateLifecycleV2Stream, type LifecycleV2Event } from './v2'
+import {
+  validateLifecycleV2Stream,
+  type LifecycleV2Event,
+  type LifecycleV2Snapshot,
+} from './v2'
 
 const baseTs = 1_766_400_000_000
 
@@ -188,6 +193,66 @@ describe('shared lifecycle v2 session', () => {
     expect(endLifecycleV2Session('user_exit')).toBe(false)
     expect(currentLifecycleV2Session()).toBeNull()
     expect(events).toEqual([])
+  })
+
+  test('reconnect emits hello, snapshot, then next event with no gap or duplicate session_started', () => {
+    const events: LifecycleV2Event[] = []
+    startLifecycleV2Session('s-1', {
+      sink: (event) => events.push(event),
+      now: clock(),
+    })
+    publishLifecycleV2({ type: 'session_started', cwd: '/repo' })
+    publishLifecycleV2({ type: 'session_ready' })
+    publishLifecycleV2({ type: 'prompt_accepted', turnId: 'turn-1' })
+
+    const lines: unknown[] = []
+    const connection = connectLifecycleV2Transport('s-1', (line) => {
+      lines.push(JSON.parse(line))
+    })
+    expect(lines[0]).toEqual({
+      type: 'lifecycle_hello',
+      version: 1,
+      supported_versions: [1, 2],
+    })
+    const snapshot = lines[1] as LifecycleV2Snapshot
+    expect(snapshot.type).toBe('lifecycle_snapshot')
+    expect(snapshot.seq).toBe(events.at(-1)!.seq)
+    expect(connection.snapshot).toEqual(snapshot)
+
+    publishLifecycleV2({ type: 'turn_started', turnId: 'turn-1' })
+    expect(lines.length).toBe(3)
+    const next = lines[2] as LifecycleV2Event
+    expect(next.seq).toBe(snapshot.seq + 1)
+    expect(next.type).toBe('turn_started')
+    expect(
+      lines.filter(
+        (line) => (line as { type?: string }).type === 'session_started',
+      ),
+    ).toEqual([])
+    // Snapshot + reconnected events replay into the full valid stream.
+    const stream = [
+      ...events.slice(0, snapshot.seq),
+      ...(lines.slice(2) as LifecycleV2Event[]),
+    ]
+    expect(validateLifecycleV2Stream(stream).ok).toBe(true)
+    publishLifecycleV2({
+      type: 'turn_completed',
+      turnId: 'turn-1',
+      outcome: 'done',
+    })
+    expect((lines.at(-1) as LifecycleV2Event).seq).toBe(events.at(-1)!.seq)
+    const reconnectedSeqs = (lines.slice(2) as LifecycleV2Event[]).map(
+      (event) => event.seq,
+    )
+    expect(reconnectedSeqs).toEqual(
+      events.slice(snapshot.seq).map((event) => event.seq),
+    )
+    expect(validateLifecycleV2Stream(events).ok).toBe(true)
+    connection.dispose()
+    const count = lines.length
+    publishLifecycleV2({ type: 'prompt_accepted', turnId: 'turn-2' })
+    expect(lines.length).toBe(count)
+    expect(validateLifecycleV2Stream(events).ok).toBe(true)
   })
 
   test('late subscriber through the shared accessor gets snapshot and later events', () => {
