@@ -240,7 +240,11 @@ type SinkConfig = { kind: 'fd'; fd: number } | { kind: 'socket'; path: string }
 
 function readSinkConfig(): SinkConfig | null {
   const socketVar = process.env.FREEBUFF_LIFECYCLE_SOCKET
-  if (socketVar !== undefined && socketVar.length > 0) {
+  if (
+    socketVar !== undefined &&
+    socketVar.length > 0 &&
+    process.env.FREEBUFF_LIFECYCLE_V2 !== '1'
+  ) {
     return { kind: 'socket', path: socketVar }
   }
   const fdVar = process.env.FREEBUFF_LIFECYCLE_FD

@@ -24,9 +24,16 @@ export interface SessionFactsInput {
   model?: string | null
 }
 
+export interface SessionFactsTransport {
+  connect(sessionId: string): void
+  close(): void
+}
+
 export interface SessionFactsWireOptions {
   sink?: LifecycleV2Listener
   now?: () => number
+  /** Optional out-of-process transport (opt-in v2 socket transport). */
+  transport?: SessionFactsTransport
 }
 
 export interface SessionFactsWire {
@@ -53,6 +60,7 @@ export function createSessionFactsWire(
       cwd: input.cwd,
       ...(input.model ? { model: input.model } : {}),
     })
+    options.transport?.connect(sessionId)
   }
 
   return {
@@ -81,6 +89,7 @@ export function createSessionFactsWire(
       ) {
         const ended = activeSessionId
         endLifecycleV2Session(`status: ${status}`)
+        options.transport?.close()
         activeSessionId = undefined
         endedSessionId = ended
         ready = false
@@ -100,6 +109,7 @@ export function createSessionFactsWire(
     end() {
       if (!activeSessionId) return
       endLifecycleV2Session('unmount')
+      options.transport?.close()
       endedSessionId = activeSessionId
       activeSessionId = undefined
       ready = false
