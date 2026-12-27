@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 
 import { peekCurrentChatId, subscribeCurrentChatId } from '../project-files'
 import { useChatStore } from '../state/chat-store'
+import { useFreebuffChatStore } from '../state/freebuff-chat-store'
 import {
   getSelectedFreebuffModel,
   useFreebuffModelStore,
@@ -147,6 +148,10 @@ export function useLifecycleWire(opts: LifecycleWireOpts): void {
     const sessionId = sessionIdRef.current ?? undefined
     const model = getSelectedFreebuffModel()
     const status = useFreebuffSessionStore.getState().session?.status
+    const admission = useFreebuffChatStore.getState().admission
+    const releasedSession =
+      admission?.phase === 'failed' &&
+      admission.status === 'purchase_claim_released'
 
     sessionFactsRef.current!.observe({
       sessionId,
@@ -154,6 +159,7 @@ export function useLifecycleWire(opts: LifecycleWireOpts): void {
       chatSurfaceActive: optsRef.current.chatSurfaceActive(),
       cwd: optsRef.current.cwd(),
       model,
+      releasedSession,
     })
 
     if (sessionId && startedSessionId.current !== sessionId) {
@@ -225,6 +231,10 @@ export function useLifecycleWire(opts: LifecycleWireOpts): void {
     const unsubChat = useChatStore.subscribe(observe)
     const unsubSession = useFreebuffSessionStore.subscribe(observe)
     const unsubModel = useFreebuffModelStore.subscribe(observe)
+    // The released-session modal lives in the chat admission store; observe
+    // its failure synchronously so the stream opens before the admission
+    // hook publishes the released_session blocker.
+    const unsubFreebuffChat = useFreebuffChatStore.subscribe(observe)
     const unsubChatId = subscribeCurrentChatId((chatId) => {
       sessionIdRef.current = chatId
       observe()
@@ -233,6 +243,7 @@ export function useLifecycleWire(opts: LifecycleWireOpts): void {
       unsubChat()
       unsubSession()
       unsubModel()
+      unsubFreebuffChat()
       unsubChatId()
       // A clean quit unmounts the app without a session-status transition,
       // so emit the final session_ended here if it has not fired yet. The

@@ -135,6 +135,19 @@ from `aiMessageId` and `runOwnerId`, and requeue preserves it.
 `validateLifecycleV2Stream(events)` checks all of the rules above and returns
 `{ ok, errors }`.
 
+### Released-session modal after a status end
+
+The poll reports a session end only as status `ended` or `none`, so its stream
+ends with `session_ended` and reason `status: <status>`. If the next admission
+then returns `purchase_claim_released`, the CLI opens a fresh v2 stream for the
+same `sessionId` (a new seq-1 stream, like a rejoin in the same chat), emits
+`released_session` and `state_changed blocked` while the modal is shown, and
+ends that stream with `session_ended` and reason `session_released` when the
+modal is dismissed, retried, or replaced by a new session. The stream stays
+open while the modal is shown, so a reconnect snapshot reports `blocked`. This
+matches the `release` golden sequence. Normal session ends without a released
+modal keep their original `status: <status>` reason.
+
 ## Snapshot and late subscribers
 
 A late or reconnecting subscriber receives:
