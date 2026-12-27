@@ -57,6 +57,7 @@ export interface LifecycleV2Authority {
    */
   subscribeWithSnapshot(listener: LifecycleV2Listener): LifecycleV2Snapshot
   snapshot(): LifecycleV2Snapshot
+  hasStarted(): boolean
   isEnded(): boolean
 }
 
@@ -246,6 +247,9 @@ export function createLifecycleV2Authority(
     },
     snapshot() {
       return lifecycleV2Snapshot(projection, seq)
+    },
+    hasStarted() {
+      return projection.sessionId !== null
     },
     isEnded() {
       return ended

@@ -113,6 +113,83 @@ describe('shared lifecycle v2 session', () => {
     expect(validateLifecycleV2Stream(events).ok).toBe(true)
   })
 
+  test('same-session reconnect swaps the sink without restarting the stream', () => {
+    const first: LifecycleV2Event[] = []
+    const second: LifecycleV2Event[] = []
+    const authority = startLifecycleV2Session('s-1', {
+      sink: (event) => first.push(event),
+      now: clock(),
+    })
+    publishLifecycleV2({ type: 'session_started', cwd: '/repo' })
+    publishLifecycleV2({ type: 'session_ready' })
+    const firstCount = first.length
+    const reconnected = startLifecycleV2Session('s-1', {
+      sink: (event) => second.push(event),
+    })
+    expect(reconnected).toBe(authority)
+    expect(
+      publishLifecycleV2({ type: 'prompt_accepted', turnId: 'turn-1' }),
+    ).toBe(true)
+    // Old sink is detached; new sink receives only events after reconnect.
+    expect(first.length).toBe(firstCount)
+    expect(second.length).toBeGreaterThan(0)
+    expect(second.every((event) => event.type !== 'session_started')).toBe(true)
+    expect(second[0]?.seq).toBe(first[first.length - 1]!.seq + 1)
+    expect(validateLifecycleV2Stream([...first, ...second]).ok).toBe(true)
+  })
+
+  test('starting a new session id ends the previous stream first', () => {
+    const oldEvents: LifecycleV2Event[] = []
+    const newEvents: LifecycleV2Event[] = []
+    startLifecycleV2Session('s-1', {
+      sink: (event) => oldEvents.push(event),
+      now: clock(),
+    })
+    publishLifecycleV2({ type: 'session_started', cwd: '/repo' })
+    publishLifecycleV2({ type: 'session_ready' })
+    publishLifecycleV2({ type: 'prompt_accepted', turnId: 'turn-1' })
+    startLifecycleV2Session('s-2', {
+      sink: (event) => newEvents.push(event),
+      now: clock(),
+    })
+    const validation = validateLifecycleV2Stream(oldEvents)
+    expect(validation.errors).toEqual([])
+    expect(validation.ok).toBe(true)
+    expect(oldEvents.at(-1)?.type).toBe('session_ended')
+    expect(
+      oldEvents.some(
+        (event) =>
+          event.type === 'turn_completed' &&
+          event.turnId === 'turn-1' &&
+          event.outcome === 'cancelled',
+      ),
+    ).toBe(true)
+    // The old authority ignores later publishes after the switch.
+    const oldCount = oldEvents.length
+    publishLifecycleV2({ type: 'session_ready' })
+    expect(oldEvents.length).toBe(oldCount)
+    expect(newEvents).toEqual([])
+  })
+
+  test('subscribe before session_started is rejected', () => {
+    startLifecycleV2Session('s-1', { now: clock() })
+    expect(subscribeLifecycleV2WithSnapshot(() => {})).toBeNull()
+    publishLifecycleV2({ type: 'session_started', cwd: '/repo' })
+    const snapshot = subscribeLifecycleV2WithSnapshot(() => {})
+    expect(snapshot?.sessionId).toBe('s-1')
+  })
+
+  test('ending before session_started discards the authority', () => {
+    const events: LifecycleV2Event[] = []
+    startLifecycleV2Session('s-1', {
+      sink: (event) => events.push(event),
+      now: clock(),
+    })
+    expect(endLifecycleV2Session('user_exit')).toBe(false)
+    expect(currentLifecycleV2Session()).toBeNull()
+    expect(events).toEqual([])
+  })
+
   test('late subscriber through the shared accessor gets snapshot and later events', () => {
     const events: LifecycleV2Event[] = []
     startLifecycleV2Session('s-1', {
