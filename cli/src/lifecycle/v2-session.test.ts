@@ -201,7 +201,11 @@ describe('shared lifecycle v2 session', () => {
       sink: (event) => events.push(event),
       now: clock(),
     })
-    publishLifecycleV2({ type: 'session_started', cwd: '/repo' })
+    publishLifecycleV2({
+      type: 'session_started',
+      cwd: '/repo',
+      model: 'm-9a7e098cc1',
+    })
     publishLifecycleV2({ type: 'session_ready' })
     publishLifecycleV2({ type: 'prompt_accepted', turnId: 'turn-1' })
 
@@ -217,6 +221,7 @@ describe('shared lifecycle v2 session', () => {
     const snapshot = lines[1] as LifecycleV2Snapshot
     expect(snapshot.type).toBe('lifecycle_snapshot')
     expect(snapshot.seq).toBe(events.at(-1)!.seq)
+    expect(snapshot.model).toBe('m-9a7e098cc1')
     expect(connection.snapshot).toEqual(snapshot)
 
     publishLifecycleV2({ type: 'turn_started', turnId: 'turn-1' })

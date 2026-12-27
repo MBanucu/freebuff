@@ -153,6 +153,8 @@ export interface LifecycleV2Snapshot {
   seq: number
   sessionId: string
   state: V2State | null
+  /** Model from `session_started`, present only when that fact had one. */
+  model?: string
 }
 
 function isNonEmptyString(value: unknown): value is string {
@@ -240,6 +242,8 @@ export interface LifecycleV2Projection {
   /** Null until session_ready. */
   state: V2State | null
   sessionId: string | null
+  /** Model from session_started, when provided; carried on snapshots. */
+  model: string | null
   ready: boolean
   sessionEnded: boolean
   /** Accepted turns that have not completed yet, in acceptance order. */
@@ -256,6 +260,7 @@ export function initialLifecycleV2Projection(): LifecycleV2Projection {
   return {
     state: null,
     sessionId: null,
+    model: null,
     ready: false,
     sessionEnded: false,
     openTurnIds: [],
@@ -303,6 +308,7 @@ export function applyLifecycleV2Event(
   switch (event.type) {
     case 'session_started':
       next.sessionEnded = false
+      next.model = isNonEmptyString(event.model) ? event.model : null
       break
     case 'session_ready':
       next.ready = true
@@ -395,6 +401,7 @@ export function lifecycleV2Snapshot(
     seq,
     sessionId: projection.sessionId ?? '',
     state: projection.state,
+    ...(projection.model !== null ? { model: projection.model } : {}),
   }
 }
 
