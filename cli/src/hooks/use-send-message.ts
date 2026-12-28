@@ -85,6 +85,7 @@ import {
 import { createSendMessageTimerController } from '../utils/send-message-timer'
 import { takePendingSponsoredBrief } from '../utils/sponsored-brief'
 import { withSponsoredModelEventTap } from '../utils/sponsored-run'
+import { shouldOpenSteeringMailbox } from '../utils/sponsored-steering'
 import {
   activateSteering,
   deactivateSteering,
@@ -1128,11 +1129,15 @@ export const useSendMessage = ({
           },
           '[send-message] Sending message with sdk run config',
         )
-        // Open the steering mailbox for this run only once we're committed to
+        // Open the steering mailbox for every run once we're committed to
         // calling run(); the router falls back to the queue before this point.
-        // NEVER for a sponsored turn: nothing the user types may steer the
-        // sponsor's run, so with no mailbox open it waits in the queue.
-        if (!sponsored) activateSteering(runOwnerId)
+        // Sponsored runs get the same mid-turn delivery as any other run unless
+        // FREEBBUFF_ALLOW_SPONSORED_STEERING disables it, so a message submitted
+        // while the turn is running reaches the agent at its next step
+        // boundary instead of waiting for the turn to end.
+        if (shouldOpenSteeringMailbox(Boolean(sponsored))) {
+          activateSteering(runOwnerId)
+        }
         let runState = pinByokConnection(
           await runWithFreebuffCatalogStaleRetry({
             run: (attempt) => {

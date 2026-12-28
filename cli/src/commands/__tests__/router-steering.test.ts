@@ -44,6 +44,7 @@ const createMockParams = (
 
 beforeEach(() => {
   useChatStore.getState().clearPendingBashMessages()
+  useChatStore.getState().clearPendingAttachments()
   // A live session on the chat's model: the run can be steered without a new
   // admission (freebuffChatNeedsAdmission).
   // Freebuff's own source, whatever BYOK selection the settings file holds.
@@ -61,6 +62,7 @@ beforeEach(() => {
 afterEach(() => {
   __resetSteeringForTests()
   useChatStore.getState().clearPendingBashMessages()
+  useChatStore.getState().clearPendingAttachments()
   useFreebuffSessionStore.setState({ session: null })
   useFreebuffChatStore.setState({
     admission: null,
@@ -199,11 +201,53 @@ describe('mid-turn routing', () => {
   })
 
   test('idle submits are unaffected and send normally', async () => {
-    activateSteering('run-1')
     const params = createMockParams({ inputValue: 'a fresh task' })
     await routeUserPrompt(params)
 
     expect(params.sendMessage).toHaveBeenCalledTimes(1)
-    expect(drainSteeringMessages('run-1')).toEqual([])
+  })
+
+  test('steers while a mailbox is active even if the streaming flags are stale', async () => {
+    activateSteering('run-1')
+    const params = createMockParams({
+      inputValue: 'deliver this to the active run',
+      isStreaming: false,
+    })
+    await routeUserPrompt(params)
+
+    expect(params.addToQueue).not.toHaveBeenCalled()
+    expect(params.setMessages).toHaveBeenCalledTimes(1)
+    expect(
+      drainSteeringMessages('run-1').map((entry) => entry.text),
+    ).toEqual(['deliver this to the active run'])
+  })
+
+  test('steers long pasted text and folds its text attachment into the prompt', async () => {
+    const longText = 'follow these instructions carefully: ' + 'x'.repeat(2500)
+    useChatStore.getState().addPendingTextAttachment({
+      id: 'text-1',
+      content: longText,
+      preview: longText.slice(0, 100),
+      charCount: longText.length,
+    })
+    activateSteering('run-1')
+    const params = createMockParams({
+      inputValue: '#69 / @michael',
+      isStreaming: true,
+    })
+    await routeUserPrompt(params)
+
+    expect(params.addToQueue).not.toHaveBeenCalled()
+    expect(useChatStore.getState().pendingAttachments).toEqual([])
+    const drained = drainSteeringMessages('run-1')
+    expect(drained.map((entry) => entry.text)).toEqual([
+      `#69 / @michael\n\n[Pasted Text]\n${longText}`,
+    ])
+    const echoed = (params.setMessages as ReturnType<typeof mock>).mock
+      .calls[0]?.[0] as (messages: unknown[]) => unknown[]
+    const next = echoed([]) as Array<{ textAttachments?: unknown[] }>
+    expect(next[0]?.textAttachments).toEqual([
+      expect.objectContaining({ content: longText }),
+    ])
   })
 })

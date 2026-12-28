@@ -24,11 +24,29 @@ export type SteeringEntry = {
 
 let activeOwnerId: string | null = null
 let buffer: SteeringEntry[] = []
+const listeners = new Set<() => void>()
+
+function notify(): void {
+  for (const listener of listeners) listener()
+}
+
+/**
+ * Subscribe to changes in whether a run is accepting steering pushes, so the
+ * composer can show its mid-run placeholder even when the streaming flags are
+ * momentarily out of sync with the run.
+ */
+export function subscribeSteering(listener: () => void): () => void {
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+  }
+}
 
 /** Called by use-send-message right before client.run(). */
 export function activateSteering(ownerId: string): void {
   activeOwnerId = ownerId
   buffer = []
+  notify()
 }
 
 /**
@@ -41,6 +59,7 @@ export function deactivateSteering(ownerId: string): SteeringEntry[] {
   activeOwnerId = null
   const leftovers = buffer
   buffer = []
+  notify()
   return leftovers
 }
 
@@ -71,4 +90,5 @@ export function drainSteeringMessages(ownerId: string): SteeringEntry[] {
 export function __resetSteeringForTests(): void {
   activeOwnerId = null
   buffer = []
+  notify()
 }
