@@ -201,12 +201,10 @@ describe('mid-turn routing', () => {
   })
 
   test('idle submits are unaffected and send normally', async () => {
-    activateSteering('run-1')
     const params = createMockParams({ inputValue: 'a fresh task' })
     await routeUserPrompt(params)
 
     expect(params.sendMessage).toHaveBeenCalledTimes(1)
-    expect(drainSteeringMessages('run-1')).toEqual([])
   })
 
   test('steers while a mailbox is active even if the streaming flags are stale', async () => {
