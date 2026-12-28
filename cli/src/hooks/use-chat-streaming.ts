@@ -20,7 +20,12 @@ import { useQueueUi } from './use-queue-ui'
 import { useTimeout } from './use-timeout'
 import { useChatRuntime } from '../contexts/chat-runtime-context'
 import { useChatStore } from '../state/chat-store'
+import {
+  sponsoredTurnHoldsQueue,
+  useSponsoredRunStore,
+} from '../state/sponsored-run-store'
 import { isSteeringActive, subscribeSteering } from '../utils/steering-buffer'
+import { shouldSteerRun } from '../utils/sponsored-steering'
 import { setConnectionMonitorBusy } from '../utils/connection-monitor'
 
 import type { QueuedMessage, StreamStatus } from './use-message-queue'
@@ -126,15 +131,24 @@ export function useChatStreaming({
   } = runtime
 
   // A plain message sent now joins the running task, including during a
-  // sponsored turn. The steering mailbox is the source of truth for an active
-  // run; the streaming flags cover the short gap before the run starts.
+  // sponsored turn unless FREEBBUFF_ALLOW_SPONSORED_STEERING disables it. The
+  // steering mailbox is the source of truth for an active run; the streaming
+  // flags cover the short gap before the run starts.
   const isChainInProgress = useChatStore((state) => state.isChainInProgress)
   const steeringActive = useSyncExternalStore(
     subscribeSteering,
     isSteeringActive,
     isSteeringActive,
   )
-  const steersRun = isStreaming || isChainInProgress || steeringActive
+  const sponsoredHoldsQueue = useSponsoredRunStore((state) =>
+    sponsoredTurnHoldsQueue(state.snapshot),
+  )
+  const steersRun = shouldSteerRun({
+    isStreaming,
+    isChainInProgress,
+    steeringActive,
+    sponsoredHoldsQueue,
+  })
 
   // Skip redundant health checks during a turn when the monitor is already connected.
   // If offline, it keeps probing with backoff so recovery can clear the status mid-turn.
