@@ -4,7 +4,13 @@
 
 import { RECONNECTION_MESSAGE_DURATION_MS } from '@codebuff/sdk'
 import { useQueryClient } from '@tanstack/react-query'
-import { useCallback, useEffect, useState, useTransition } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useState,
+  useSyncExternalStore,
+  useTransition,
+} from 'react'
 
 import { authQueryKeys } from './use-auth-query'
 import { useConnectionStatus } from './use-connection-status'
@@ -14,11 +20,8 @@ import { useQueueUi } from './use-queue-ui'
 import { useTimeout } from './use-timeout'
 import { useChatRuntime } from '../contexts/chat-runtime-context'
 import { useChatStore } from '../state/chat-store'
+import { isSteeringActive, subscribeSteering } from '../utils/steering-buffer'
 import { setConnectionMonitorBusy } from '../utils/connection-monitor'
-import {
-  sponsoredTurnHoldsQueue,
-  useSponsoredRunStore,
-} from '../state/sponsored-run-store'
 
 import type { QueuedMessage, StreamStatus } from './use-message-queue'
 import type { PendingAttachment } from '../types/store'
@@ -122,14 +125,16 @@ export function useChatStreaming({
     clearQueue,
   } = runtime
 
-  // A plain message sent now joins the running task. Not during a sponsored
-  // turn: it has no steering mailbox, so messages wait in the queue.
+  // A plain message sent now joins the running task, including during a
+  // sponsored turn. The steering mailbox is the source of truth for an active
+  // run; the streaming flags cover the short gap before the run starts.
   const isChainInProgress = useChatStore((state) => state.isChainInProgress)
-  const sponsoredHoldsQueue = useSponsoredRunStore((state) =>
-    sponsoredTurnHoldsQueue(state.snapshot),
+  const steeringActive = useSyncExternalStore(
+    subscribeSteering,
+    isSteeringActive,
+    isSteeringActive,
   )
-  const steersRun =
-    (isStreaming || isChainInProgress) && !sponsoredHoldsQueue
+  const steersRun = isStreaming || isChainInProgress || steeringActive
 
   // Skip redundant health checks during a turn when the monitor is already connected.
   // If offline, it keeps probing with backoff so recovery can clear the status mid-turn.

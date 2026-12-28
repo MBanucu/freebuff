@@ -31,7 +31,7 @@ import { getSystemProcessEnv } from '../utils/env'
 import { terminalCommandBroker } from '../utils/terminal-command-broker'
 import { getSystemMessage, getUserMessage } from '../utils/message-history'
 import { getSkillByName } from '../utils/skill-registry'
-import { pushSteeringMessage } from '../utils/steering-buffer'
+import { isSteeringActive, pushSteeringMessage } from '../utils/steering-buffer'
 import {
   capturePendingAttachments,
   hasProcessingFiles,
@@ -468,20 +468,29 @@ export async function routeUserPrompt(
   if (
     isStreaming ||
     streamMessageIdRef.current ||
-    isChainInProgressRef.current
+    isChainInProgressRef.current ||
+    isSteeringActive()
   ) {
     // Steer the running turn when possible: plain text is handed to the
     // active run and injected at its next step boundary, so the user can
-    // redirect the agent without waiting the turn out. Falls back to the
-    // queue for anything the steering hook can't carry faithfully:
-    // attachments (strings only), a slash command (queued today so it can
-    // error/execute after the turn), pending `!` bash output (only
+    // redirect the agent without waiting the turn out. Long pasted text is
+    // carried as text-only attachments by the composer; fold those into the
+    // steering prompt as well so length does not force a wait in the queue.
+    // Falls back to the queue for anything the steering hook can't carry
+    // faithfully: image/file attachments, a slash command (queued today so it
+    // can error/execute after the turn), pending `!` bash output (only
     // prepareUserMessage folds it into the message that referenced it), a
     // non-empty queue (steering would deliver this text ahead of earlier
     // submissions), and the window where no run is accepting steering.
+    const pendingTextAttachments = pendingAttachments.flatMap((attachment) =>
+      attachment.kind === 'text' ? [attachment] : [],
+    )
+    const onlyTextAttachments =
+      pendingAttachments.length > 0 &&
+      pendingTextAttachments.length === pendingAttachments.length
     const canSteer =
       !(!hasSelectedByokConnection() && freebuffChatBlocksSteering()) &&
-      !hasAttachments &&
+      (!hasAttachments || onlyTextAttachments) &&
       !isSlashCommand(trimmed) &&
       useChatStore.getState().pendingBashMessages.length === 0 &&
       !hasQueuedMessages?.()
@@ -490,10 +499,38 @@ export async function routeUserPrompt(
       // its id to the buffer: if the run ends before draining this entry,
       // use-send-message retracts the bubble and requeues the text (which
       // mints its own bubble at dequeue) — no invisible message, no dupe.
-      const steeredMessage = getUserMessage(trimmed)
+      const steeringText = onlyTextAttachments
+        ? [
+            trimmed,
+            ...pendingTextAttachments.map(
+              (attachment) => `[Pasted Text]\n${attachment.content}`,
+            ),
+          ]
+            .filter(Boolean)
+            .join('\n\n')
+        : trimmed
+      const textAttachmentsForMessage = onlyTextAttachments
+        ? pendingTextAttachments.map((attachment) => ({
+            id: attachment.id,
+            content: attachment.content,
+            preview: attachment.preview,
+            charCount: attachment.charCount,
+          }))
+        : undefined
+      const steeredMessage = getUserMessage(
+        trimmed,
+        undefined,
+        textAttachmentsForMessage,
+      )
       if (
-        pushSteeringMessage({ messageId: steeredMessage.id, text: trimmed })
+        pushSteeringMessage({
+          messageId: steeredMessage.id,
+          text: steeringText,
+        })
       ) {
+        if (onlyTextAttachments) {
+          useChatStore.getState().clearPendingAttachments()
+        }
         setMessages((prev) => [...prev, steeredMessage])
         setInputFocused(true)
         inputRef.current?.focus()
