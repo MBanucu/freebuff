@@ -35,7 +35,7 @@ export interface SessionFactsTransport {
 export interface SessionFactsWireOptions {
   sink?: LifecycleV2Listener
   now?: () => number
-  /** Optional out-of-process transport (opt-in v2 socket transport). */
+  /** Optional out-of-process transport (v2 socket transport when configured). */
   transport?: SessionFactsTransport
 }
 

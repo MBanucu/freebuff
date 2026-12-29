@@ -17,6 +17,7 @@ describe('lifecycle emitter', () => {
     delete process.env.FREEBUFF_LIFECYCLE_FD
     delete process.env.FREEBUFF_LIFECYCLE_SOCKET
     delete process.env.FREEBUFF_LIFECYCLE_PANE_ID
+    delete process.env.FREEBUFF_LIFECYCLE_V2
   }
 
   const tempPath = () =>
@@ -185,6 +186,7 @@ describe('lifecycle emitter', () => {
       clearSinkEnv()
       process.env.FREEBUFF_LIFECYCLE_SOCKET =
         '/tmp/nonexistent-lifecycle-socket-' + Date.now()
+      process.env.FREEBUFF_LIFECYCLE_V2 = '0'
       const emitter = createEmitter()
       const seen: string[] = []
       emitter.subscribe((event) => seen.push(event.type))
@@ -215,6 +217,7 @@ describe('lifecycle emitter', () => {
         })
 
         process.env.FREEBUFF_LIFECYCLE_SOCKET = socketPath
+        process.env.FREEBUFF_LIFECYCLE_V2 = '0'
         const emitter = createEmitter()
 
         emitter.emit({
@@ -293,6 +296,7 @@ describe('lifecycle emitter', () => {
       const { socketPath, lines, cleanup } = await serve()
       try {
         process.env.FREEBUFF_LIFECYCLE_SOCKET = socketPath
+        process.env.FREEBUFF_LIFECYCLE_V2 = '0'
         process.env.FREEBUFF_LIFECYCLE_PANE_ID = 'pane-42'
         const emitter = createEmitter()
         // Emitted before connect completes: buffered, delivered in order.
@@ -325,6 +329,7 @@ describe('lifecycle emitter', () => {
       const { socketPath, lines, cleanup } = await serve()
       try {
         process.env.FREEBUFF_LIFECYCLE_SOCKET = socketPath
+        process.env.FREEBUFF_LIFECYCLE_V2 = '0'
         const emitter = createEmitter()
         emitter.emit({ type: 'session_ready', sessionId: 's1' })
         await new Promise((resolve) => setTimeout(resolve, 100))
@@ -343,6 +348,7 @@ describe('lifecycle emitter', () => {
       const { socketPath, lines, endedPromise, cleanup } = await serve()
       try {
         process.env.FREEBUFF_LIFECYCLE_SOCKET = socketPath
+        process.env.FREEBUFF_LIFECYCLE_V2 = '0'
         const emitter = createEmitter()
         emitter.emit({ type: 'session_started', sessionId: 's1', cwd: '/tmp' })
         await new Promise((resolve) => setTimeout(resolve, 50))
@@ -395,6 +401,7 @@ describe('lifecycle emitter', () => {
           .map((line) => JSON.parse(line))
       try {
         process.env.FREEBUFF_LIFECYCLE_SOCKET = socketPath
+        process.env.FREEBUFF_LIFECYCLE_V2 = '0'
         emitter = createEmitter()
         emitter.emit({ type: 'session_started', sessionId: 's1', cwd: '/tmp' })
         await new Promise((resolve) => setTimeout(resolve, 50))
@@ -445,6 +452,7 @@ describe('lifecycle emitter', () => {
       let server: Server | null = null
       try {
         process.env.FREEBUFF_LIFECYCLE_SOCKET = socketPath
+        process.env.FREEBUFF_LIFECYCLE_V2 = '0'
         emitter = createEmitter()
         emitter.emit({ type: 'session_started', sessionId: 's1', cwd: '/tmp' })
         await new Promise((resolve) => setTimeout(resolve, 50))
@@ -493,6 +501,7 @@ describe('lifecycle emitter', () => {
       clearSinkEnv()
       process.env.FREEBUFF_LIFECYCLE_SOCKET =
         '/tmp/nonexistent-lifecycle-socket-' + Date.now()
+      process.env.FREEBUFF_LIFECYCLE_V2 = '0'
       const emitter = createEmitter()
       expect(() =>
         emitter.emit({ type: 'session_started', sessionId: 's1', cwd: '/tmp' }),
@@ -505,6 +514,28 @@ describe('lifecycle emitter', () => {
       }).not.toThrow()
       clearSinkEnv()
     }, 5000)
+
+    test('socket leaves the legacy v1 emitter sink off by default and with V2=1', async () => {
+      for (const v2 of [undefined, '1'] as const) {
+        clearSinkEnv()
+        const { socketPath, lines, cleanup } = await serve()
+        try {
+          process.env.FREEBUFF_LIFECYCLE_SOCKET = socketPath
+          if (v2 !== undefined) process.env.FREEBUFF_LIFECYCLE_V2 = v2
+          const emitter = createEmitter()
+          emitter.emit({
+            type: 'session_started',
+            sessionId: 's1',
+            cwd: '/tmp',
+          })
+          await new Promise((resolve) => setTimeout(resolve, 100))
+          expect(lines()).toEqual([])
+          emitter.close()
+        } finally {
+          cleanup()
+        }
+      }
+    }, 10000)
 
     test('no env means no socket and strict no-op', () => {
       clearSinkEnv()

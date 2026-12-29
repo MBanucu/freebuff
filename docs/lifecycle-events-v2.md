@@ -1,9 +1,10 @@
 # Lifecycle Events v2 — single ordered fact spine
 
 Status: versioned contract (`schema_version: 2`), additive to v1
-(`docs/lifecycle-events.md`). Emit points are wired; the v2 socket transport
-is opt-in (`FREEBUFF_LIFECYCLE_V2=1`) and the default v1 transport and hello
-are unchanged.
+(`docs/lifecycle-events.md`). Emit points are wired. When
+`FREEBUFF_LIFECYCLE_SOCKET` is set, the v2 socket transport is the default;
+`FREEBUFF_LIFECYCLE_V2=0` explicitly selects the legacy v1 socket transport,
+and without a socket there is no lifecycle socket transport.
 
 Contract revision 5 keeps `schema_version: 2` and makes events and states
 fine-grained: one admission blocker event per cause, a typed `session_ended`
@@ -223,19 +224,23 @@ late or reconnecting subscriber can restore the launch model even though
 
 ## Compatibility and rollout
 
-- **Default (no opt-in):** the v1 socket transport and its `lifecycle_hello`
-  (`version: 1`, without `supported_versions`) are unchanged. v1 consumers
-  keep working.
-- **Opt-in v2 transport:** set `FREEBUFF_LIFECYCLE_V2=1` together with
-  `FREEBUFF_LIFECYCLE_SOCKET`. The v1 socket sink is disabled for that process,
-  so the socket carries only the v2 stream. Each connection writes
-  `lifecycle_hello` with `version: 1` and `supported_versions: [1, 2]` (plus
-  `context`, `pid`, `cwd`), then `lifecycle_snapshot`, then v2 events from
-  `snapshot.seq + 1`. A reconnect repeats hello and a fresh snapshot.
-- Do not enable the opt-in against a consumer that only accepts v1; enable it
-  when the v2-capable plugin is deployed.
+- **Default with a socket:** when `FREEBUFF_LIFECYCLE_SOCKET` is set, the CLI
+  uses the v2 socket transport. Each connection writes `lifecycle_hello` with
+  `version: 1` and `supported_versions: [1, 2]` (plus `context`, `pid`,
+  `cwd`), then `lifecycle_snapshot`, then v2 events from `snapshot.seq + 1`. A
+  reconnect repeats hello and a fresh snapshot. The v1 socket sink is disabled
+  for that process, so the socket carries only the v2 stream.
+- **Explicit v1 opt-out:** set `FREEBUFF_LIFECYCLE_V2=0` to keep the legacy v1
+  NDJSON socket transport and its `lifecycle_hello` (`version: 1`, without
+  `supported_versions`). `FREEBUFF_LIFECYCLE_V2=1` is still accepted and
+  selects v2.
+- **No socket:** without `FREEBUFF_LIFECYCLE_SOCKET`, no lifecycle socket
+  transport is opened; an `FREEBUFF_LIFECYCLE_FD` sink remains v1.
+- **Consumer compatibility:** a consumer of the lifecycle socket must
+  understand v2 before it is used with a default launch. A v1-only consumer
+  must be upgraded, or the CLI launched with `FREEBUFF_LIFECYCLE_V2=0`.
 - Model changes are v1-only metadata re-reports. They are not carried over the
-  v2 opt-in stream: `session_started` records the model known at session start
+  v2 stream: `session_started` records the model known at session start
   and the snapshot repeats that optional `model` for late or reconnecting
   subscribers; a later model switch does not emit another v2 fact or change
   the snapshot model.

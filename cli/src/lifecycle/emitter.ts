@@ -17,6 +17,7 @@ import { writeSync } from 'node:fs'
 import { createConnection, type Socket } from 'node:net'
 
 import { serializeLifecycleEvent, type LifecycleEvent } from './events'
+import { lifecycleSocketPath, lifecycleTransportMode } from './transport-mode'
 
 type Draft<T> = T extends unknown ? Omit<T, 'seq' | 'ts'> : never
 export type LifecycleEventDraft = Draft<LifecycleEvent>
@@ -239,13 +240,11 @@ export interface Emitter {
 type SinkConfig = { kind: 'fd'; fd: number } | { kind: 'socket'; path: string }
 
 function readSinkConfig(): SinkConfig | null {
-  const socketVar = process.env.FREEBUFF_LIFECYCLE_SOCKET
-  if (
-    socketVar !== undefined &&
-    socketVar.length > 0 &&
-    process.env.FREEBUFF_LIFECYCLE_V2 !== '1'
-  ) {
-    return { kind: 'socket', path: socketVar }
+  const socketPath = lifecycleSocketPath()
+  // A lifecycle socket uses v2 by default; only those who explicitly opt out
+  // keep the legacy v1 NDJSON socket sink.
+  if (socketPath && lifecycleTransportMode() === 'v1') {
+    return { kind: 'socket', path: socketPath }
   }
   const fdVar = process.env.FREEBUFF_LIFECYCLE_FD
   if (fdVar !== undefined) {
