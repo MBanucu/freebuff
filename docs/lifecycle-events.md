@@ -215,8 +215,11 @@ listener remains, emission returns to a strict no-op.
 
 An external consumer (for example a plugin or supervisor process) receives
 the stream over a Unix socket. When the environment variable
-`FREEBUFF_LIFECYCLE_SOCKET` names a Unix socket path, the emitter connects
-to it and streams NDJSON: one JSON object per line. The first line is a
+`FREEBUFF_LIFECYCLE_SOCKET` names a Unix socket path, the CLI uses the
+lifecycle v2 stream from [`docs/lifecycle-events-v2.md`](./lifecycle-events-v2.md)
+by default. Set `FREEBUFF_LIFECYCLE_V2=0` to keep the v1 stream described in
+this section. With v1 selected, the emitter connects
+to the socket and streams NDJSON: one JSON object per line. The first line is a
 handshake, exactly of this form:
 
 ```json

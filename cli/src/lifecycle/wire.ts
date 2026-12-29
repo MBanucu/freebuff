@@ -11,6 +11,7 @@ import { useFreebuffSessionStore } from '../state/freebuff-session-store'
 import { emit } from './emitter'
 import type { LifecycleState, SessionStartedEvent } from './events'
 import { createSessionFactsWire, type SessionFactsWire } from './session-facts'
+import { lifecycleSocketPath, lifecycleTransportMode } from './transport-mode'
 import { createLifecycleV2SocketTransport } from './v2-socket-transport'
 
 export interface LifecycleWireOpts {
@@ -135,9 +136,9 @@ export function useLifecycleWire(opts: LifecycleWireOpts): void {
   const prevCoarseState = useRef<LifecycleState | undefined>(undefined)
   const sessionFactsRef = useRef<SessionFactsWire | null>(null)
   if (!sessionFactsRef.current) {
-    const socketPath = process.env.FREEBUFF_LIFECYCLE_SOCKET
+    const socketPath = lifecycleSocketPath()
     const v2Transport =
-      process.env.FREEBUFF_LIFECYCLE_V2 === '1' && socketPath
+      lifecycleTransportMode() === 'v2' && socketPath
         ? createLifecycleV2SocketTransport({ socketPath })
         : undefined
     sessionFactsRef.current = createSessionFactsWire({ transport: v2Transport })

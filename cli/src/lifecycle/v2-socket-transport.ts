@@ -1,7 +1,8 @@
 /**
- * Opt-in lifecycle v2 NDJSON socket transport.
+ * Lifecycle v2 NDJSON socket transport.
  *
- * Disabled unless the CLI enables it (`FREEBUFF_LIFECYCLE_V2=1`). Each
+ * Enabled by default when the CLI has a lifecycle socket; the CLI disables it
+ * only with `FREEBUFF_LIFECYCLE_V2=0`. Each
  * connection writes the additive v1 hello (`supported_versions: [1, 2]`), then
  * the snapshot, then events from `snapshot.seq + 1` through
  * `connectLifecycleV2Transport`, which registers the listener and takes the

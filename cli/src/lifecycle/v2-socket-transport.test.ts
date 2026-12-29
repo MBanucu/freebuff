@@ -63,7 +63,7 @@ beforeEach(() => {
   resetLifecycleV2SessionForTests()
 })
 
-describe('opt-in v2 socket transport', () => {
+describe('v2 socket transport', () => {
   test('connect sends hello, snapshot, then events; reconnect snapshots again', async () => {
     startLifecycleV2Session('s-1', { now: clock() })
     publishLifecycleV2({ type: 'session_started', cwd: '/repo' })
