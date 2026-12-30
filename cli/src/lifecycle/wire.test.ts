@@ -3,6 +3,7 @@ import { describe, expect, test } from 'bun:test'
 import {
   buildSessionStartedEvent,
   deriveLifecycleState,
+  shouldFireDeferredV1StatusEnd,
   type LifecycleStateInput,
 } from './wire'
 
@@ -108,6 +109,36 @@ describe('deriveLifecycleState', () => {
       }),
     ).toBeUndefined()
   })
+
+  test('an active turn stays working when session status ends mid-turn', () => {
+    // Status becoming non-active must not override turn activity: a
+    // still-running turn keeps deriving working instead of idle.
+    expect(
+      deriveLifecycleState({
+        ...base,
+        sessionStatus: 'ended',
+        streamingCount: 1,
+      }),
+    ).toBe('working')
+    expect(
+      deriveLifecycleState({
+        ...base,
+        sessionStatus: 'ended',
+        chainInProgress: true,
+      }),
+    ).toBe('working')
+    expect(
+      deriveLifecycleState({
+        ...base,
+        sessionStatus: 'ended',
+        runningBashCount: 1,
+      }),
+    ).toBe('working')
+    // Once activity drains, a non-active status returns to idle.
+    expect(
+      deriveLifecycleState({ ...base, sessionStatus: 'ended' }),
+    ).toBe('idle')
+  })
 })
 
 describe('buildSessionStartedEvent', () => {
@@ -137,5 +168,25 @@ describe('buildSessionStartedEvent', () => {
       sessionId: 's-1',
       cwd: '/repo',
     })
+  })
+})
+
+describe('shouldFireDeferredV1StatusEnd', () => {
+  test('fires when the turn has drained and status is non-active', () => {
+    expect(shouldFireDeferredV1StatusEnd('ended', false)).toBe(true)
+  })
+
+  test('does not fire while the turn is still active', () => {
+    expect(shouldFireDeferredV1StatusEnd('ended', true)).toBe(false)
+  })
+
+  test('does not fire when status returns to active', () => {
+    expect(shouldFireDeferredV1StatusEnd('active', false)).toBe(false)
+  })
+
+  test('fires when the session status is cleared to undefined and the turn drains', () => {
+    // Regression for the BYOK/switch case: a cleared store must still let
+    // the deferred v1 status end fire once the turn drains.
+    expect(shouldFireDeferredV1StatusEnd(undefined, false)).toBe(true)
   })
 })

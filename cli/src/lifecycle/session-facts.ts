@@ -25,6 +25,8 @@ export interface SessionFactsInput {
   model?: string | null
   /** The released-session modal is shown for an already-ended session. */
   releasedSession?: boolean
+  /** True when a turn is still in flight. */
+  turnActive?: boolean
 }
 
 export interface SessionFactsTransport {
@@ -58,6 +60,8 @@ export function createSessionFactsWire(
   let takenOverStream = false
   // True when this stream published session_taken_over from the status.
   let supersededNoticed = false
+  // Deferred status-derived end waiting for the active turn to drain.
+  let pendingStatusEnd: string | undefined
 
   const startStream = (sessionId: string, input: SessionFactsInput) => {
     startLifecycleV2Session(sessionId, { sink: options.sink, now: options.now })
@@ -67,6 +71,7 @@ export function createSessionFactsWire(
     releasedStream = false
     takenOverStream = false
     supersededNoticed = false
+    pendingStatusEnd = undefined
     publishLifecycleV2({
       type: 'session_started',
       cwd: input.cwd,
@@ -78,6 +83,7 @@ export function createSessionFactsWire(
   return {
     observe(input) {
       const { sessionId, status } = input
+      const turnActive = input.turnActive === true
       const previousStatus = prevStatus
       prevStatus = status
 
@@ -97,6 +103,7 @@ export function createSessionFactsWire(
         ready = false
         takenOverStream = false
         supersededNoticed = false
+        pendingStatusEnd = undefined
       }
 
       // A different chat session starts a new stream; the session authority
@@ -117,22 +124,28 @@ export function createSessionFactsWire(
         status !== 'active' &&
         activeSessionId !== undefined
       ) {
-        const ended = activeSessionId
         // Another CLI rotated our instance id: report the known takeover on
         // the open stream before the stream ends. The authority ignores this
         // when a gate already published the same blocker.
         if (status === 'superseded') {
           publishLifecycleV2({ type: 'session_taken_over' })
         }
-        const end = sessionEndReasonForStatus(status)
-        endLifecycleV2Session(end.reason, end.status)
-        options.transport?.close()
-        activeSessionId = undefined
-        endedSessionId = ended
-        ready = false
-        releasedStream = false
-        takenOverStream = false
-        supersededNoticed = false
+        if (turnActive) {
+          // Defer the status-derived end until the turn drains.
+          pendingStatusEnd = status
+        } else {
+          const ended = activeSessionId
+          const end = sessionEndReasonForStatus(status)
+          endLifecycleV2Session(end.reason, end.status)
+          options.transport?.close()
+          activeSessionId = undefined
+          endedSessionId = ended
+          ready = false
+          releasedStream = false
+          takenOverStream = false
+          supersededNoticed = false
+          pendingStatusEnd = undefined
+        }
       }
 
       // The poll already ended the stream, then the next admission returned
@@ -158,6 +171,28 @@ export function createSessionFactsWire(
       ) {
         startStream(sessionId, input)
         takenOverStream = true
+      }
+
+      // Deferred status-derived end: fire once the active turn drains.
+      if (pendingStatusEnd !== undefined) {
+        if (activeSessionId === undefined) {
+          pendingStatusEnd = undefined
+        } else if (status === 'active') {
+          pendingStatusEnd = undefined
+        } else if (!turnActive) {
+          const originalStatus = pendingStatusEnd
+          pendingStatusEnd = undefined
+          const ended = activeSessionId
+          const end = sessionEndReasonForStatus(originalStatus)
+          endLifecycleV2Session(end.reason, end.status)
+          options.transport?.close()
+          activeSessionId = undefined
+          endedSessionId = ended
+          ready = false
+          releasedStream = false
+          takenOverStream = false
+          supersededNoticed = false
+        }
       }
 
       if (
@@ -195,6 +230,7 @@ export function createSessionFactsWire(
         endedSessionId = ended
         ready = false
         releasedStream = false
+        pendingStatusEnd = undefined
       }
     },
 
@@ -208,6 +244,7 @@ export function createSessionFactsWire(
       releasedStream = false
       takenOverStream = false
       supersededNoticed = false
+      pendingStatusEnd = undefined
     },
 
     isActive() {

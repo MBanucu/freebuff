@@ -93,6 +93,18 @@ export function deriveLifecycleState(
 }
 
 /**
+ * Whether a deferred v1 status end may fire now. A pending end is held
+ * while a turn is still active; it also fires when the session status has
+ * been cleared (undefined), not only when it is a non-active value.
+ */
+export function shouldFireDeferredV1StatusEnd(
+  status: string | undefined,
+  turnActive: boolean,
+): boolean {
+  return status !== 'active' && !turnActive
+}
+
+/**
  * Draft `session_started` payload. `model` is included only when known, so
  * older consumers see the exact original shape. The session id is the
  * conversation id (the `--continue` id), not a per-launch runtime UUID.
@@ -132,6 +144,7 @@ export function useLifecycleWire(opts: LifecycleWireOpts): void {
   const startedModel = useRef<string | undefined>(undefined)
   const endedSessionId = useRef<string | undefined>(undefined)
   const prevSessionStatus = useRef<string | undefined>(undefined)
+  const pendingV1StatusEnd = useRef<string | undefined>(undefined)
   const readyEmittedFor = useRef<string | undefined>(undefined)
   const prevCoarseState = useRef<LifecycleState | undefined>(undefined)
   const sessionFactsRef = useRef<SessionFactsWire | null>(null)
@@ -154,6 +167,15 @@ export function useLifecycleWire(opts: LifecycleWireOpts): void {
       admission?.phase === 'failed' &&
       admission.status === 'purchase_claim_released'
 
+    const turnActive =
+      chat.isChainInProgress ||
+      chat.streamingAgents.size > 0 ||
+      chat.activeSubagents.size > 0 ||
+      chat.isRetrying ||
+      chat.isCapacityWait ||
+      chat.pendingBashMessages.filter((message) => message.isRunning)
+        .length > 0
+
     sessionFactsRef.current!.observe({
       sessionId,
       status,
@@ -161,6 +183,7 @@ export function useLifecycleWire(opts: LifecycleWireOpts): void {
       cwd: optsRef.current.cwd(),
       model,
       releasedSession,
+      turnActive,
     })
 
     if (sessionId && startedSessionId.current !== sessionId) {
@@ -168,6 +191,7 @@ export function useLifecycleWire(opts: LifecycleWireOpts): void {
       startedModel.current = model
       readyEmittedFor.current = undefined
       prevCoarseState.current = undefined
+      pendingV1StatusEnd.current = undefined
       emit(buildSessionStartedEvent(sessionId, optsRef.current.cwd(), model))
     } else if (
       sessionId &&
@@ -187,14 +211,38 @@ export function useLifecycleWire(opts: LifecycleWireOpts): void {
       startedSessionId.current &&
       endedSessionId.current !== startedSessionId.current
     ) {
-      endedSessionId.current = startedSessionId.current
-      emit({
-        type: 'session_ended',
-        sessionId: startedSessionId.current,
-        reason: `status: ${status}`,
-      })
+      if (turnActive) {
+        pendingV1StatusEnd.current = status
+      } else {
+        endedSessionId.current = startedSessionId.current
+        emit({
+          type: 'session_ended',
+          sessionId: startedSessionId.current,
+          reason: `status: ${status}`,
+        })
+      }
     }
     prevSessionStatus.current = status
+
+    // Deferred v1 status end: emit once when the turn drains.
+    if (
+      pendingV1StatusEnd.current !== undefined &&
+      startedSessionId.current &&
+      endedSessionId.current !== startedSessionId.current
+    ) {
+      if (status === 'active') {
+        pendingV1StatusEnd.current = undefined
+      } else if (shouldFireDeferredV1StatusEnd(status, turnActive)) {
+        const deferredStatus = pendingV1StatusEnd.current
+        pendingV1StatusEnd.current = undefined
+        endedSessionId.current = startedSessionId.current
+        emit({
+          type: 'session_ended',
+          sessionId: startedSessionId.current,
+          reason: `status: ${deferredStatus}`,
+        })
+      }
+    }
 
     if (
       sessionId &&
@@ -261,6 +309,7 @@ export function useLifecycleWire(opts: LifecycleWireOpts): void {
           reason: 'unmount',
         })
       }
+      pendingV1StatusEnd.current = undefined
       sessionFactsRef.current!.end()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
