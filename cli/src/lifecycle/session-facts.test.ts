@@ -11,7 +11,10 @@ import {
   publishPromptQueued,
   resetTurnEventTrackingForTests,
 } from './turn-events'
-import { resetLifecycleV2SessionForTests } from './v2-session'
+import {
+  currentLifecycleV2Session,
+  resetLifecycleV2SessionForTests,
+} from './v2-session'
 import { validateLifecycleV2Stream, type LifecycleV2Event } from './v2'
 
 const baseTs = 1_766_400_000_000
@@ -703,16 +706,32 @@ describe('v2 session facts', () => {
     })
     const base = { sessionId: 's-1', chatSurfaceActive: true, cwd: '/repo' }
     wire.observe({ ...base, status: 'takeover_prompt' })
-    // The snapshot after the prompt is visible reports blocked_purchase_in_use.
-    const snapshot = wire.isActive()
-      ? undefined // snapshot is only available via authority; check via events
-      : undefined
-    const blockedEvent = events.find(
-      (event) =>
-        event.type === 'state_changed' &&
-        event.state === 'blocked_purchase_in_use',
-    )
-    expect(blockedEvent).toBeDefined()
+    // The authority snapshot reports blocked_purchase_in_use while the prompt
+    // is visible.
+    const session = currentLifecycleV2Session()
+    expect(session).toBeDefined()
+    const snapshot = session?.authority.snapshot()
+    expect(snapshot).toEqual({
+      type: 'lifecycle_snapshot',
+      schema_version: 2,
+      seq: 5,
+      sessionId: 's-1',
+      state: 'blocked_purchase_in_use',
+    })
+    expect(validateLifecycleV2Stream(events).ok).toBe(true)
+
+    // Status returns to active (takeover succeeds): snapshot clears to idle.
+    wire.observe({ ...base, status: 'active' })
+    const sessionAfter = currentLifecycleV2Session()
+    expect(sessionAfter).toBeDefined()
+    const snapshotAfter = sessionAfter?.authority.snapshot()
+    expect(snapshotAfter).toEqual({
+      type: 'lifecycle_snapshot',
+      schema_version: 2,
+      seq: 7,
+      sessionId: 's-1',
+      state: 'idle',
+    })
     expect(validateLifecycleV2Stream(events).ok).toBe(true)
   })
 
