@@ -33,6 +33,7 @@ export const V2_EVENT_TYPES = [
   'admission_failed',
   'admission_error',
   'admission_dismissed',
+  'purchase_in_use',
   'state_changed',
 ] as const
 
@@ -74,6 +75,7 @@ export const V2_STATES = [
   'blocked_admission_refused',
   'blocked_admission_failed',
   'blocked_admission_error',
+  'blocked_purchase_in_use',
 ] as const
 
 export const V2_ADMISSION_BLOCKER_TYPES = [
@@ -90,6 +92,7 @@ export const V2_ADMISSION_BLOCKER_TYPES = [
   'admission_refused',
   'admission_failed',
   'admission_error',
+  'purchase_in_use',
 ] as const
 
 export type LifecycleV2EventType = (typeof V2_EVENT_TYPES)[number]
@@ -222,6 +225,10 @@ export type V2AdmissionDismissedEvent = LifecycleV2Envelope & {
   type: 'admission_dismissed'
 }
 
+export type V2PurchaseInUseEvent = LifecycleV2Envelope & {
+  type: 'purchase_in_use'
+}
+
 /** Display projection; emitted by core's reducer on the same stream. */
 export type V2StateChangedEvent = LifecycleV2Envelope & {
   type: 'state_changed'
@@ -252,6 +259,7 @@ export type LifecycleV2Event =
   | V2AdmissionFailedEvent
   | V2AdmissionErrorEvent
   | V2AdmissionDismissedEvent
+  | V2PurchaseInUseEvent
   | V2StateChangedEvent
 
 /** Snapshot sent to a late or reconnecting subscriber. */
@@ -365,6 +373,7 @@ export function isLifecycleV2Event(value: unknown): value is LifecycleV2Event {
     case 'admission_refused':
     case 'admission_failed':
     case 'admission_dismissed':
+    case 'purchase_in_use':
       return true
     case 'hours_paywall':
       return isPaywallReason(event.reason)
@@ -545,6 +554,7 @@ export function applyLifecycleV2Event(
     case 'admission_refused':
     case 'admission_failed':
     case 'admission_error':
+    case 'purchase_in_use':
       next.admissionBlocker = event.type
       break
     case 'admission_dismissed':

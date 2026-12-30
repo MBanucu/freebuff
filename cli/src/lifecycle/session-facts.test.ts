@@ -11,7 +11,10 @@ import {
   publishPromptQueued,
   resetTurnEventTrackingForTests,
 } from './turn-events'
-import { resetLifecycleV2SessionForTests } from './v2-session'
+import {
+  currentLifecycleV2Session,
+  resetLifecycleV2SessionForTests,
+} from './v2-session'
 import { validateLifecycleV2Stream, type LifecycleV2Event } from './v2'
 
 const baseTs = 1_766_400_000_000
@@ -368,9 +371,7 @@ describe('v2 session facts', () => {
     wire.observe({ ...base, status: 'ended', turnActive: true })
     expect(wire.isActive()).toBe(true)
     expect(
-      events
-        .slice(beforeEnd)
-        .some((event) => event.type === 'session_ended'),
+      events.slice(beforeEnd).some((event) => event.type === 'session_ended'),
     ).toBe(false)
     expect(
       events
@@ -470,25 +471,48 @@ describe('v2 session facts', () => {
     })
     const base = { status: 'ended', chatSurfaceActive: true, cwd: '/repo' }
     wire.observe({ ...base, sessionId: 's-1', turnActive: false })
-    wire.observe({ ...base, sessionId: 's-1', status: 'active', turnActive: true })
-    wire.observe({ ...base, sessionId: 's-1', status: 'ended', turnActive: true })
+    wire.observe({
+      ...base,
+      sessionId: 's-1',
+      status: 'active',
+      turnActive: true,
+    })
+    wire.observe({
+      ...base,
+      sessionId: 's-1',
+      status: 'ended',
+      turnActive: true,
+    })
     expect(wire.isActive()).toBe(true)
 
     // Switching chats ends the previous stream immediately.
-    wire.observe({ ...base, sessionId: 's-2', status: 'ended', turnActive: true })
+    wire.observe({
+      ...base,
+      sessionId: 's-2',
+      status: 'ended',
+      turnActive: true,
+    })
     const endEvents = events.filter(
-      (event) => event.type === 'session_ended' && (event as any).sessionId === 's-1',
+      (event) =>
+        event.type === 'session_ended' && (event as any).sessionId === 's-1',
     )
     expect(endEvents.length).toBeGreaterThanOrEqual(1)
     // No later duplicate status end for the old session.
     const countAfterSwitch = events.filter(
-      (event) => event.type === 'session_ended' && (event as any).sessionId === 's-1',
+      (event) =>
+        event.type === 'session_ended' && (event as any).sessionId === 's-1',
     ).length
     // Drain on the new session does not re-end the old one.
-    wire.observe({ ...base, sessionId: 's-2', status: 'ended', turnActive: false })
+    wire.observe({
+      ...base,
+      sessionId: 's-2',
+      status: 'ended',
+      turnActive: false,
+    })
     expect(
       events.filter(
-        (event) => event.type === 'session_ended' && (event as any).sessionId === 's-1',
+        (event) =>
+          event.type === 'session_ended' && (event as any).sessionId === 's-1',
       ).length,
     ).toBe(countAfterSwitch)
   })
@@ -535,6 +559,213 @@ describe('v2 session facts', () => {
     expect(types(events).filter((type) => type === 'session_ended')).toEqual([
       'session_ended',
     ])
+    expect(wire.isActive()).toBe(false)
+    expect(validateLifecycleV2Stream(events).ok).toBe(true)
+  })
+
+  test('startup takeover_prompt emits purchase_in_use after session_ready', () => {
+    const events: LifecycleV2Event[] = []
+    const wire = createSessionFactsWire({
+      sink: (event) => events.push(event),
+      now: clock(),
+    })
+    const base = { sessionId: 's-1', chatSurfaceActive: true, cwd: '/repo' }
+    // Startup with takeover_prompt status (e.g., from a 409 purchase_in_use gate
+    // on the initial GET, or a server-side takeover_prompt status).
+    wire.observe({ ...base, status: 'takeover_prompt' })
+    // The stream emits session_started, session_ready, state_changed (idle),
+    // purchase_in_use, and state_changed (blocked_purchase_in_use).
+    expect(events[0]).toMatchObject({ type: 'session_started' })
+    expect(events[1]).toMatchObject({ type: 'session_ready' })
+    expect(events[2]).toMatchObject({
+      type: 'state_changed',
+      state: 'idle',
+    })
+    expect(events[3]).toMatchObject({ type: 'purchase_in_use' })
+    expect(events[4]).toMatchObject({
+      type: 'state_changed',
+      state: 'blocked_purchase_in_use',
+    })
+    expect(events.length).toBe(5)
+    expect(wire.isActive()).toBe(true)
+    expect(validateLifecycleV2Stream(events).ok).toBe(true)
+
+    // Repeated observations of the same status emit nothing more.
+    const count = events.length
+    wire.observe({ ...base, status: 'takeover_prompt' })
+    expect(events.length).toBe(count)
+  })
+
+  test('takeover_prompt after active emits purchase_in_use then admission_dismissed on resolution', () => {
+    const events: LifecycleV2Event[] = []
+    const wire = createSessionFactsWire({
+      sink: (event) => events.push(event),
+      now: clock(),
+    })
+    const base = { sessionId: 's-1', chatSurfaceActive: true, cwd: '/repo' }
+    wire.observe({ ...base, status: undefined })
+    wire.observe({ ...base, status: 'active' })
+    // Admission returns takeover_prompt (e.g., 409 purchase_in_use/purchase_capacity).
+    wire.observe({ ...base, status: 'takeover_prompt' })
+    expect(types(events)).toContain('purchase_in_use')
+    expect(
+      events.filter(
+        (event) =>
+          event.type === 'state_changed' &&
+          event.state === 'blocked_purchase_in_use',
+      ),
+    ).toHaveLength(1)
+    expect(wire.isActive()).toBe(true)
+    expect(validateLifecycleV2Stream(events).ok).toBe(true)
+
+    // Status returns to active (takeover succeeds): the blocker is dismissed.
+    wire.observe({ ...base, status: 'active' })
+    expect(types(events)).toContain('admission_dismissed')
+    expect(events.at(-1)).toMatchObject({
+      type: 'state_changed',
+      state: 'idle',
+    })
+    expect(validateLifecycleV2Stream(events).ok).toBe(true)
+  })
+
+  test('takeover_prompt resolution to draft/none ends the stream', () => {
+    const events: LifecycleV2Event[] = []
+    const wire = createSessionFactsWire({
+      sink: (event) => events.push(event),
+      now: clock(),
+    })
+    const base = { sessionId: 's-1', chatSurfaceActive: true, cwd: '/repo' }
+    wire.observe({ ...base, status: undefined })
+    wire.observe({ ...base, status: 'active' })
+    wire.observe({ ...base, status: 'takeover_prompt' })
+    expect(wire.isActive()).toBe(true)
+    expect(types(events)).toContain('purchase_in_use')
+
+    // User dismisses the prompt (Esc back to draft / status none): stream ends.
+    wire.observe({ ...base, status: 'none' })
+    expect(wire.isActive()).toBe(false)
+    const endEvent = events.find((event) => event.type === 'session_ended')
+    expect(endEvent).toMatchObject({
+      type: 'session_ended',
+      reason: 'status_other',
+      status: 'takeover_prompt',
+    })
+    expect(validateLifecycleV2Stream(events).ok).toBe(true)
+  })
+
+  test('a second takeover_prompt episode emits a fresh purchase_in_use', () => {
+    const events: LifecycleV2Event[] = []
+    const wire = createSessionFactsWire({
+      sink: (event) => events.push(event),
+      now: clock(),
+    })
+    const base = { sessionId: 's-1', chatSurfaceActive: true, cwd: '/repo' }
+    wire.observe({ ...base, status: undefined })
+    wire.observe({ ...base, status: 'active' })
+    // First prompt episode.
+    wire.observe({ ...base, status: 'takeover_prompt' })
+    const firstPurchaseInUse = events.find(
+      (event) => event.type === 'purchase_in_use',
+    )
+    expect(firstPurchaseInUse).toBeDefined()
+    expect(
+      events.filter(
+        (event) =>
+          event.type === 'state_changed' &&
+          event.state === 'blocked_purchase_in_use',
+      ),
+    ).toHaveLength(1)
+
+    // Resolution to active clears the blocker.
+    wire.observe({ ...base, status: 'active' })
+    expect(
+      events.filter((event) => event.type === 'admission_dismissed'),
+    ).toHaveLength(1)
+
+    // A later prompt episode emits a fresh purchase_in_use.
+    wire.observe({ ...base, status: 'takeover_prompt' })
+    const secondPurchaseInUse = events.filter(
+      (event) => event.type === 'purchase_in_use',
+    )
+    expect(secondPurchaseInUse).toHaveLength(2)
+    expect(
+      events.filter(
+        (event) =>
+          event.type === 'state_changed' &&
+          event.state === 'blocked_purchase_in_use',
+      ),
+    ).toHaveLength(2)
+    expect(validateLifecycleV2Stream(events).ok).toBe(true)
+  })
+
+  test('snapshot reports blocked_purchase_in_use while the prompt is visible', () => {
+    const events: LifecycleV2Event[] = []
+    const wire = createSessionFactsWire({
+      sink: (event) => events.push(event),
+      now: clock(),
+    })
+    const base = { sessionId: 's-1', chatSurfaceActive: true, cwd: '/repo' }
+    wire.observe({ ...base, status: 'takeover_prompt' })
+    // The authority snapshot reports blocked_purchase_in_use while the prompt
+    // is visible.
+    const session = currentLifecycleV2Session()
+    expect(session).toBeDefined()
+    const snapshot = session?.authority.snapshot()
+    expect(snapshot).toEqual({
+      type: 'lifecycle_snapshot',
+      schema_version: 2,
+      seq: 5,
+      sessionId: 's-1',
+      state: 'blocked_purchase_in_use',
+    })
+    expect(validateLifecycleV2Stream(events).ok).toBe(true)
+
+    // Status returns to active (takeover succeeds): snapshot clears to idle.
+    wire.observe({ ...base, status: 'active' })
+    const sessionAfter = currentLifecycleV2Session()
+    expect(sessionAfter).toBeDefined()
+    const snapshotAfter = sessionAfter?.authority.snapshot()
+    expect(snapshotAfter).toEqual({
+      type: 'lifecycle_snapshot',
+      schema_version: 2,
+      seq: 7,
+      sessionId: 's-1',
+      state: 'idle',
+    })
+    expect(validateLifecycleV2Stream(events).ok).toBe(true)
+  })
+
+  test('existing active-session behavior is unchanged by purchase_in_use', () => {
+    const events: LifecycleV2Event[] = []
+    const wire = createSessionFactsWire({
+      sink: (event) => events.push(event),
+      now: clock(),
+    })
+    const base = {
+      sessionId: 's-1',
+      chatSurfaceActive: true,
+      cwd: '/repo',
+      model: 'free-model',
+    }
+
+    wire.observe({ ...base, status: undefined })
+    expect(types(events)).toContain('session_started')
+    expect(types(events)).toContain('session_ready')
+    expect(wire.isActive()).toBe(true)
+
+    wire.observe({ ...base, status: 'active' })
+    expect(publishPromptAccepted('turn-1')).toBe(true)
+    expect(
+      events.some(
+        (event) =>
+          event.type === 'prompt_accepted' && event.turnId === 'turn-1',
+      ),
+    ).toBe(true)
+    expect(validateLifecycleV2Stream(events).ok).toBe(true)
+
+    // Normal session end still works.
+    wire.observe({ ...base, status: 'ended' })
+    expect(events.at(-1)?.type).toBe('session_ended')
     expect(wire.isActive()).toBe(false)
     expect(validateLifecycleV2Stream(events).ok).toBe(true)
   })
