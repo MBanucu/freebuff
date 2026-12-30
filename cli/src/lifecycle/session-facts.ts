@@ -179,10 +179,7 @@ export function createSessionFactsWire(
           pendingStatusEnd = undefined
         } else if (status === 'active') {
           pendingStatusEnd = undefined
-        } else if (
-          status !== undefined &&
-          !turnActive
-        ) {
+        } else if (!turnActive) {
           const originalStatus = pendingStatusEnd
           pendingStatusEnd = undefined
           const ended = activeSessionId

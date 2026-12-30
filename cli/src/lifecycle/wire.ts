@@ -93,6 +93,18 @@ export function deriveLifecycleState(
 }
 
 /**
+ * Whether a deferred v1 status end may fire now. A pending end is held
+ * while a turn is still active; it also fires when the session status has
+ * been cleared (undefined), not only when it is a non-active value.
+ */
+export function shouldFireDeferredV1StatusEnd(
+  status: string | undefined,
+  turnActive: boolean,
+): boolean {
+  return status !== 'active' && !turnActive
+}
+
+/**
  * Draft `session_started` payload. `model` is included only when known, so
  * older consumers see the exact original shape. The session id is the
  * conversation id (the `--continue` id), not a per-launch runtime UUID.
@@ -220,10 +232,7 @@ export function useLifecycleWire(opts: LifecycleWireOpts): void {
     ) {
       if (status === 'active') {
         pendingV1StatusEnd.current = undefined
-      } else if (
-        status !== undefined &&
-        !turnActive
-      ) {
+      } else if (shouldFireDeferredV1StatusEnd(status, turnActive)) {
         const deferredStatus = pendingV1StatusEnd.current
         pendingV1StatusEnd.current = undefined
         endedSessionId.current = startedSessionId.current

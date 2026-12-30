@@ -426,6 +426,73 @@ describe('v2 session facts', () => {
     ).toHaveLength(0)
   })
 
+  test('a pending end fires when status becomes undefined and the turn drains', () => {
+    const events: LifecycleV2Event[] = []
+    const wire = createSessionFactsWire({
+      sink: (event) => events.push(event),
+      now: clock(),
+    })
+    const base = {
+      sessionId: 's-1',
+      chatSurfaceActive: true,
+      cwd: '/repo',
+    }
+    wire.observe({ ...base, status: undefined, turnActive: false })
+    wire.observe({ ...base, status: 'active', turnActive: true })
+    wire.observe({ ...base, status: 'ended', turnActive: true })
+    expect(wire.isActive()).toBe(true)
+
+    // Session store cleared to undefined while the turn is still active: no end.
+    wire.observe({ ...base, status: undefined, turnActive: true })
+    expect(wire.isActive()).toBe(true)
+    expect(
+      events.filter((event) => event.type === 'session_ended'),
+    ).toHaveLength(0)
+
+    // Turn drains with status still undefined: deferred end fires once.
+    wire.observe({ ...base, status: undefined, turnActive: false })
+    expect(wire.isActive()).toBe(false)
+    const endEvents = events.filter((event) => event.type === 'session_ended')
+    expect(endEvents).toHaveLength(1)
+    expect(endEvents[0]).toMatchObject({
+      type: 'session_ended',
+      reason: 'status_ended',
+      status: 'ended',
+    })
+    expect(validateLifecycleV2Stream(events).ok).toBe(true)
+  })
+
+  test('a chat switch during a pending end ends the stream once', () => {
+    const events: LifecycleV2Event[] = []
+    const wire = createSessionFactsWire({
+      sink: (event) => events.push(event),
+      now: clock(),
+    })
+    const base = { status: 'ended', chatSurfaceActive: true, cwd: '/repo' }
+    wire.observe({ ...base, sessionId: 's-1', turnActive: false })
+    wire.observe({ ...base, sessionId: 's-1', status: 'active', turnActive: true })
+    wire.observe({ ...base, sessionId: 's-1', status: 'ended', turnActive: true })
+    expect(wire.isActive()).toBe(true)
+
+    // Switching chats ends the previous stream immediately.
+    wire.observe({ ...base, sessionId: 's-2', status: 'ended', turnActive: true })
+    const endEvents = events.filter(
+      (event) => event.type === 'session_ended' && (event as any).sessionId === 's-1',
+    )
+    expect(endEvents.length).toBeGreaterThanOrEqual(1)
+    // No later duplicate status end for the old session.
+    const countAfterSwitch = events.filter(
+      (event) => event.type === 'session_ended' && (event as any).sessionId === 's-1',
+    ).length
+    // Drain on the new session does not re-end the old one.
+    wire.observe({ ...base, sessionId: 's-2', status: 'ended', turnActive: false })
+    expect(
+      events.filter(
+        (event) => event.type === 'session_ended' && (event as any).sessionId === 's-1',
+      ).length,
+    ).toBe(countAfterSwitch)
+  })
+
   test('unmount with a pending end ends the stream once', () => {
     const events: LifecycleV2Event[] = []
     const wire = createSessionFactsWire({

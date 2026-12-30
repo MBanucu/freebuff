@@ -3,6 +3,7 @@ import { describe, expect, test } from 'bun:test'
 import {
   buildSessionStartedEvent,
   deriveLifecycleState,
+  shouldFireDeferredV1StatusEnd,
   type LifecycleStateInput,
 } from './wire'
 
@@ -167,5 +168,25 @@ describe('buildSessionStartedEvent', () => {
       sessionId: 's-1',
       cwd: '/repo',
     })
+  })
+})
+
+describe('shouldFireDeferredV1StatusEnd', () => {
+  test('fires when the turn has drained and status is non-active', () => {
+    expect(shouldFireDeferredV1StatusEnd('ended', false)).toBe(true)
+  })
+
+  test('does not fire while the turn is still active', () => {
+    expect(shouldFireDeferredV1StatusEnd('ended', true)).toBe(false)
+  })
+
+  test('does not fire when status returns to active', () => {
+    expect(shouldFireDeferredV1StatusEnd('active', false)).toBe(false)
+  })
+
+  test('fires when the session status is cleared to undefined and the turn drains', () => {
+    // Regression for the BYOK/switch case: a cleared store must still let
+    // the deferred v1 status end fire once the turn drains.
+    expect(shouldFireDeferredV1StatusEnd(undefined, false)).toBe(true)
   })
 })
