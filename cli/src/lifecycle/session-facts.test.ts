@@ -347,6 +347,110 @@ describe('v2 session facts', () => {
     expect(validateLifecycleV2Stream(rejoin).ok).toBe(true)
   })
 
+  test('active turn keeps the stream open when session status ends mid-turn', () => {
+    const events: LifecycleV2Event[] = []
+    const wire = createSessionFactsWire({
+      sink: (event) => events.push(event),
+      now: clock(),
+    })
+    const base = {
+      sessionId: 's-1',
+      chatSurfaceActive: true,
+      cwd: '/repo',
+      model: 'free-model',
+    }
+
+    wire.observe({ ...base, status: undefined, turnActive: false })
+    wire.observe({ ...base, status: 'active', turnActive: true })
+    const beforeEnd = events.length
+    // Status leaves active while a turn is still in flight: no session_ended
+    // and no turn cancellation; the stream stays active.
+    wire.observe({ ...base, status: 'ended', turnActive: true })
+    expect(wire.isActive()).toBe(true)
+    expect(
+      events
+        .slice(beforeEnd)
+        .some((event) => event.type === 'session_ended'),
+    ).toBe(false)
+    expect(
+      events
+        .slice(beforeEnd)
+        .some(
+          (event) =>
+            event.type === 'turn_completed' &&
+            (event as any).outcome === 'cancelled',
+        ),
+    ).toBe(false)
+
+    // Turn drains while status stays non-active: deferred end fires once.
+    wire.observe({ ...base, status: 'ended', turnActive: false })
+    expect(wire.isActive()).toBe(false)
+    const endEvents = events.filter((event) => event.type === 'session_ended')
+    expect(endEvents).toHaveLength(1)
+    expect(endEvents[0]).toMatchObject({
+      type: 'session_ended',
+      reason: 'status_ended',
+      status: 'ended',
+    })
+    expect(validateLifecycleV2Stream(events).ok).toBe(true)
+  })
+
+  test('status returning to active cancels a deferred end', () => {
+    const events: LifecycleV2Event[] = []
+    const wire = createSessionFactsWire({
+      sink: (event) => events.push(event),
+      now: clock(),
+    })
+    const base = {
+      sessionId: 's-1',
+      chatSurfaceActive: true,
+      cwd: '/repo',
+    }
+    wire.observe({ ...base, status: undefined, turnActive: false })
+    wire.observe({ ...base, status: 'active', turnActive: true })
+    wire.observe({ ...base, status: 'ended', turnActive: true })
+    expect(wire.isActive()).toBe(true)
+
+    // Status returns to active before the turn drains: no end, stream stays.
+    wire.observe({ ...base, status: 'active', turnActive: true })
+    expect(wire.isActive()).toBe(true)
+    expect(
+      events.filter((event) => event.type === 'session_ended'),
+    ).toHaveLength(0)
+
+    // Turn drains while active: still no end.
+    wire.observe({ ...base, status: 'active', turnActive: false })
+    expect(wire.isActive()).toBe(true)
+    expect(
+      events.filter((event) => event.type === 'session_ended'),
+    ).toHaveLength(0)
+  })
+
+  test('unmount with a pending end ends the stream once', () => {
+    const events: LifecycleV2Event[] = []
+    const wire = createSessionFactsWire({
+      sink: (event) => events.push(event),
+      now: clock(),
+    })
+    const base = {
+      sessionId: 's-1',
+      chatSurfaceActive: true,
+      cwd: '/repo',
+    }
+    wire.observe({ ...base, status: undefined, turnActive: false })
+    wire.observe({ ...base, status: 'active', turnActive: true })
+    wire.observe({ ...base, status: 'ended', turnActive: true })
+    expect(wire.isActive()).toBe(true)
+
+    wire.end()
+    wire.end()
+    expect(
+      events.filter((event) => event.type === 'session_ended'),
+    ).toHaveLength(1)
+    expect(wire.isActive()).toBe(false)
+    expect(validateLifecycleV2Stream(events).ok).toBe(true)
+  })
+
   test('unmount ends the active stream once', () => {
     const events: LifecycleV2Event[] = []
     const wire = createSessionFactsWire({

@@ -108,6 +108,36 @@ describe('deriveLifecycleState', () => {
       }),
     ).toBeUndefined()
   })
+
+  test('an active turn stays working when session status ends mid-turn', () => {
+    // Status becoming non-active must not override turn activity: a
+    // still-running turn keeps deriving working instead of idle.
+    expect(
+      deriveLifecycleState({
+        ...base,
+        sessionStatus: 'ended',
+        streamingCount: 1,
+      }),
+    ).toBe('working')
+    expect(
+      deriveLifecycleState({
+        ...base,
+        sessionStatus: 'ended',
+        chainInProgress: true,
+      }),
+    ).toBe('working')
+    expect(
+      deriveLifecycleState({
+        ...base,
+        sessionStatus: 'ended',
+        runningBashCount: 1,
+      }),
+    ).toBe('working')
+    // Once activity drains, a non-active status returns to idle.
+    expect(
+      deriveLifecycleState({ ...base, sessionStatus: 'ended' }),
+    ).toBe('idle')
+  })
 })
 
 describe('buildSessionStartedEvent', () => {
