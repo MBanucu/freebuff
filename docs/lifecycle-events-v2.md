@@ -10,8 +10,11 @@ Contract revision 5 keeps `schema_version: 2` and makes events and states
 fine-grained: one admission blocker event per cause, a typed `session_ended`
 reason, and blocked state values that name their cause. Contract revision 6
 splits the known takeover case out of `released_session` into its own
-`session_taken_over` event and `blocked_session_taken_over` state. Revision 5
-and 6 change events and state values within `schema_version: 2`, so consumers
+`session_taken_over` event and `blocked_session_taken_over` state. Contract
+revision 7 adds the `purchase_in_use` event and `blocked_purchase_in_use` state
+for the "Your paid session is in use elsewhere" takeover prompt, which was
+previously visible only through the generic v1 `blocked` state. Revision 5, 6,
+and 7 change events and state values within `schema_version: 2`, so consumers
 cannot detect them from `schema_version` alone; update consumers (for example
 the herdr plugin) before a new core revision runs on a v2 stream.
 
@@ -74,6 +77,7 @@ A stream carries exactly one `sessionId`. A new session is a new stream.
 | `admission_failed`       | —                                                      | The admission request failed for another ordinary reason.                                                |
 | `admission_error`        | `code`                                                 | Fallback for an uncatalogued status or gate code; `code` is raw.                                         |
 | `admission_dismissed`    | —                                                      | The admission modal is dismissed or resolved.                                                            |
+| `purchase_in_use`        | —                                                      | The "Your paid session is in use elsewhere" takeover prompt is shown (`takeover_prompt` status).         |
 
 `session_ended.reason` is one of `status_ended`, `status_none`,
 `status_other`, `session_released`, `session_switched`, or `unmount`. For
@@ -104,7 +108,7 @@ admission blocker type (`blocked_released_session`,
 `blocked_session_superseded`, `blocked_waiting_room_queued`,
 `blocked_admission_timeout`, `blocked_admission_server_error`,
 `blocked_admission_refused`, `blocked_admission_failed`,
-`blocked_admission_error`).
+`blocked_admission_error`, `blocked_purchase_in_use`).
 
 ## Reducer and projection
 
@@ -263,7 +267,7 @@ late or reconnecting subscriber can restore the launch model even though
 ## Golden fixtures
 
 `cli/src/lifecycle/fixtures/lifecycle-v2.golden.json` is the versioned fixture
-file (`schema_version: 2`, `fixture_revision: 6`, `checksum: "sha256:..."`).
+file (`schema_version: 2`, `fixture_revision: 7`, `checksum: "sha256:..."`).
 It contains these sequences with full v2 events, `expected_final_state` and
 `final_snapshot` (including the optional `model` in
 `cancellation_while_blocked`, whose `session_started` carries one):

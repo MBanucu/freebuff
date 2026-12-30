@@ -56,6 +56,7 @@ const expectedSequences = [
   'cancellation_while_blocked',
   'queued_cancel',
   'session_end',
+  'purchase_in_use',
 ]
 
 function cloneEvents(events: LifecycleV2Event[]): LifecycleV2Event[] {
@@ -202,6 +203,15 @@ describe('isLifecycleV2Event', () => {
     ['missing turnId', { ...base, type: 'turn_started' }],
   ])('rejects %s', (_label, value) => {
     expect(isLifecycleV2Event(value)).toBe(false)
+  })
+
+  test('accepts purchase_in_use', () => {
+    expect(
+      isLifecycleV2Event({
+        ...base,
+        type: 'purchase_in_use',
+      }),
+    ).toBe(true)
   })
 })
 
@@ -562,6 +572,29 @@ describe('applyLifecycleV2Event', () => {
     ])
     expect(projection.admissionBlocker).toBe('session_taken_over')
     expect(projection.state).toBe('blocked_session_taken_over')
+  })
+
+  test('purchase_in_use derives blocked_purchase_in_use state', () => {
+    const id = { ...base, sessionId: 's-1' }
+    const projection = reduceLifecycleV2([
+      { ...id, type: 'session_started', cwd: '/repo' },
+      { ...id, seq: 2, type: 'session_ready' },
+      { ...id, seq: 3, type: 'purchase_in_use' },
+    ])
+    expect(projection.admissionBlocker).toBe('purchase_in_use')
+    expect(projection.state).toBe('blocked_purchase_in_use')
+  })
+
+  test('admission_dismissed clears purchase_in_use blocker', () => {
+    const id = { ...base, sessionId: 's-1' }
+    const projection = reduceLifecycleV2([
+      { ...id, type: 'session_started', cwd: '/repo' },
+      { ...id, seq: 2, type: 'session_ready' },
+      { ...id, seq: 3, type: 'purchase_in_use' },
+      { ...id, seq: 4, type: 'admission_dismissed' },
+    ])
+    expect(projection.admissionBlocker).toBeNull()
+    expect(projection.state).toBe('idle')
   })
 
   test('state_changed is never a fact input', () => {

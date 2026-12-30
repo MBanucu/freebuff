@@ -49,6 +49,7 @@ export type LifecycleV2Draft =
   | { type: 'admission_failed' }
   | { type: 'admission_error'; code: string }
   | { type: 'admission_dismissed' }
+  | { type: 'purchase_in_use' }
 
 export type LifecycleV2Listener = (event: LifecycleV2Event) => void
 

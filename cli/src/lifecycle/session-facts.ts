@@ -60,6 +60,8 @@ export function createSessionFactsWire(
   let takenOverStream = false
   // True when this stream published session_taken_over from the status.
   let supersededNoticed = false
+  // True when this stream published purchase_in_use from the status.
+  let purchaseInUseNoticed = false
   // Deferred status-derived end waiting for the active turn to drain.
   let pendingStatusEnd: string | undefined
 
@@ -71,7 +73,10 @@ export function createSessionFactsWire(
     releasedStream = false
     takenOverStream = false
     supersededNoticed = false
+    purchaseInUseNoticed = false
     pendingStatusEnd = undefined
+    // The takeover prompt is not a terminal status; do not set a deferred end
+    // when the status changes to takeover_prompt from active.
     publishLifecycleV2({
       type: 'session_started',
       cwd: input.cwd,
@@ -122,6 +127,7 @@ export function createSessionFactsWire(
         previousStatus === 'active' &&
         status !== undefined &&
         status !== 'active' &&
+        status !== 'takeover_prompt' &&
         activeSessionId !== undefined
       ) {
         // Another CLI rotated our instance id: report the known takeover on
@@ -144,6 +150,33 @@ export function createSessionFactsWire(
           releasedStream = false
           takenOverStream = false
           supersededNoticed = false
+          purchaseInUseNoticed = false
+          pendingStatusEnd = undefined
+        }
+      }
+
+      // The takeover prompt is on screen. When the status leaves takeover_prompt
+      // for a non-active value, end the stream (deferred if a turn is in flight).
+      if (
+        previousStatus === 'takeover_prompt' &&
+        status !== undefined &&
+        status !== 'active' &&
+        status !== 'takeover_prompt' &&
+        activeSessionId !== undefined
+      ) {
+        if (turnActive) {
+          pendingStatusEnd = 'takeover_prompt'
+        } else {
+          const ended = activeSessionId
+          endLifecycleV2Session('status_other', 'takeover_prompt')
+          options.transport?.close()
+          activeSessionId = undefined
+          endedSessionId = ended
+          ready = false
+          releasedStream = false
+          takenOverStream = false
+          supersededNoticed = false
+          purchaseInUseNoticed = false
           pendingStatusEnd = undefined
         }
       }
@@ -183,8 +216,14 @@ export function createSessionFactsWire(
           const originalStatus = pendingStatusEnd
           pendingStatusEnd = undefined
           const ended = activeSessionId
-          const end = sessionEndReasonForStatus(originalStatus)
-          endLifecycleV2Session(end.reason, end.status)
+          // takeover_prompt is not a terminal status for sessionEndReasonForStatus;
+          // use status_other with the original status value.
+          if (originalStatus === 'takeover_prompt') {
+            endLifecycleV2Session('status_other', 'takeover_prompt')
+          } else {
+            const end = sessionEndReasonForStatus(originalStatus)
+            endLifecycleV2Session(end.reason, end.status)
+          }
           options.transport?.close()
           activeSessionId = undefined
           endedSessionId = ended
@@ -192,6 +231,7 @@ export function createSessionFactsWire(
           releasedStream = false
           takenOverStream = false
           supersededNoticed = false
+          purchaseInUseNoticed = false
         }
       }
 
@@ -215,6 +255,26 @@ export function createSessionFactsWire(
       } else if (status !== 'superseded' && supersededNoticed) {
         publishLifecycleV2({ type: 'admission_dismissed' })
         supersededNoticed = false
+      }
+
+      // The takeover prompt ("Your paid session is in use elsewhere") is on
+      // screen. Emit purchase_in_use so consumers can see the prompt; repeated
+      // observations of the same status are suppressed.
+      if (
+        status === 'takeover_prompt' &&
+        activeSessionId !== undefined &&
+        ready
+      ) {
+        if (publishLifecycleV2({ type: 'purchase_in_use' })) {
+          purchaseInUseNoticed = true
+        }
+      } else if (
+        status !== 'takeover_prompt' &&
+        purchaseInUseNoticed &&
+        activeSessionId !== undefined
+      ) {
+        publishLifecycleV2({ type: 'admission_dismissed' })
+        purchaseInUseNoticed = false
       }
 
       // The modal was dismissed, retried, or replaced: end its stream.
@@ -244,6 +304,7 @@ export function createSessionFactsWire(
       releasedStream = false
       takenOverStream = false
       supersededNoticed = false
+      purchaseInUseNoticed = false
       pendingStatusEnd = undefined
     },
 

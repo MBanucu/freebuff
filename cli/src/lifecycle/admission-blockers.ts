@@ -27,6 +27,7 @@ export type AdmissionBlocker =
   | { type: 'admission_refused' }
   | { type: 'admission_failed' }
   | { type: 'admission_error'; code: string }
+  | { type: 'purchase_in_use' }
 
 /** A session request failure as its admission status string. */
 export function admissionFailureStatus(failure: {
@@ -62,6 +63,10 @@ export function admissionBlockerForStatus(
     case 'session_expired':
     case 'expired':
       return { type: 'session_expired' }
+    case 'takeover_prompt':
+      // The "Your paid session is in use elsewhere" prompt is on screen;
+      // emit purchase_in_use so consumers can see the takeover prompt.
+      return { type: 'purchase_in_use' }
     case 'request_timeout':
       return { type: 'admission_timeout' }
     case 'server_error':
