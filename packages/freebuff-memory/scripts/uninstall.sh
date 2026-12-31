@@ -22,6 +22,15 @@ PLUGIN_DIR="$CONFIG_DIR/plugins/freebuff-memory"
 if [ -f "$PLUGIN_DIR/bin/freebuff-memory.mjs" ]; then
   node "$PLUGIN_DIR/bin/freebuff-memory.mjs" --config-dir "$CONFIG_DIR" --home "$HOME_DIR" mode disabled >/dev/null 2>&1 || true
 fi
+if [ -n "${PREFIX:-}" ] && [ -L "$PREFIX/var/service/freebuff-memory-scan" ]; then
+  TARGET=$(readlink "$PREFIX/var/service/freebuff-memory-scan")
+  case "$TARGET" in
+    "$PLUGIN_DIR"/*)
+      sv stop freebuff-memory-scan >/dev/null 2>&1 || true
+      rm -f "$PREFIX/var/service/freebuff-memory-scan"
+      ;;
+  esac
+fi
 rm -rf "$PLUGIN_DIR"
 if [ -z "$BIN_DIR" ]; then
   if [ -d "$HOME_DIR/bin" ]; then BIN_DIR="$HOME_DIR/bin"; else BIN_DIR="$HOME_DIR/.local/bin"; fi

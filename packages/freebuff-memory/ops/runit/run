@@ -1,0 +1,9 @@
+#!/data/data/com.termux/files/usr/bin/sh
+# termux-services/runit supervisor for the Freebuff memory scanner.
+# Symlink this directory as $PREFIX/var/service/freebuff-memory-scan.
+exec 2>&1
+while true; do
+  CONFIG_DIR="${FREEBUFF_CONFIG_DIR:-$HOME/.config/manicode}"
+  timeout 30 "$CONFIG_DIR/plugins/freebuff-memory/scripts/freebuff-memory-scan.sh"
+  sleep 300
+done

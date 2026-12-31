@@ -196,9 +196,9 @@ shadow; switch to active in the dashboard or with
 
 Scanner scheduling is outside Freebuff core and independent of any chat server:
 
-- phone: a runit service loop calling
-  `scripts/freebuff-memory-scan.sh` every 5 minutes (use `timeout 30`), or a
-  cron entry;
+- phone: symlink `ops/runit` as `$PREFIX/var/service/freebuff-memory-scan`
+  (runit service loop calling `scripts/freebuff-memory-scan.sh` every 5
+  minutes with a 30-second timeout), or add a cron entry;
 - NixOS: the user timer in `ops/freebuff-memory-scan.service` and
   `ops/freebuff-memory-scan.timer` (`systemctl --user enable --now
   freebuff-memory-scan.timer`).
