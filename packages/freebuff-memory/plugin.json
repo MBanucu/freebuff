@@ -1,0 +1,23 @@
+{
+  "id": "freebuff-memory",
+  "name": "Freebuff self-improvement harness",
+  "version": "0.1.0",
+  "description": "Installation-local, approval-gated global memory and layered self-improvement strategies for every Freebuff session.",
+  "type": "freebuff-plugin",
+  "entry": "bin/freebuff-memory.mjs",
+  "coreChanges": false,
+  "hooks": {
+    "knowledgeFile": "~/.AGENTS.md",
+    "transcripts": "$FREEBUFF_CONFIG_DIR/projects/*/chats/*/chat-messages.json",
+    "store": "$FREEBUFF_CONFIG_DIR/memory",
+    "dashboard": "freebuff-memory dashboard (127.0.0.1 only)"
+  },
+  "layers": [
+    "context-memory",
+    "skills-tools",
+    "workflow-session-supervision",
+    "evaluation-feedback",
+    "code-changes"
+  ],
+  "defaultMode": "shadow"
+}
