@@ -1,0 +1,17 @@
+{
+  "name": "@codebuff/freebuff-memory-plugin",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Installation-local, approval-gated memory and self-improvement plugin for Freebuff",
+  "type": "module",
+  "bin": {
+    "freebuff-memory": "./bin/freebuff-memory.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "Apache-2.0"
+}

@@ -1,0 +1,6 @@
+[Unit]
+Description=Scan local Freebuff chats for memory proposals
+
+[Service]
+Type=oneshot
+ExecStart=%h/.config/manicode/plugins/freebuff-memory/scripts/freebuff-memory-scan.sh
