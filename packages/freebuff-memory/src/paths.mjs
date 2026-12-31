@@ -5,8 +5,9 @@ import path from 'node:path'
  * Resolve all paths used by the standalone Freebuff memory plugin.
  *
  * The plugin is installation-local:
- * - Freebuff's config directory is FREEBUFF_CONFIG_DIR (absolute) or the
- *   production default ~/.config/manicode. The store lives in its own
+ * - Freebuff's config directory is FREEBUFF_CONFIG_DIR (absolute) or
+ *   ~/.config/manicode-<env> on non-prod builds and ~/.config/manicode on prod
+ *   (matching cli/src/utils/config-dir.ts). The store lives in its own
  *   `memory/` subdirectory so credentials and transcripts are never mixed in.
  * - Freebuff loads a single user knowledge file from $HOME: ~/.AGENTS.md
  *   (fallback ~/.CLAUDE.md). We only manage ~/.AGENTS.md.
@@ -18,7 +19,11 @@ export function resolvePaths(env = process.env, homeDir = os.homedir()) {
       'FREEBUFF_CONFIG_DIR must be an absolute path so memory files are not written relative to the current project.',
     )
   }
-  const configDir = configured || path.join(homeDir, '.config', 'manicode')
+  const cbEnv = env.NEXT_PUBLIC_CB_ENVIRONMENT
+  const defaultConfigDirName =
+    'manicode' + (cbEnv && cbEnv !== 'prod' ? `-${cbEnv}` : '')
+  const configDir =
+    configured || path.join(homeDir, '.config', defaultConfigDirName)
   const memoryDir = env.FREEBUFF_MEMORY_DIR || path.join(configDir, 'memory')
   const homeKnowledgePath =
     env.FREEBUFF_MEMORY_HOME_AGENTS || path.join(homeDir, '.AGENTS.md')

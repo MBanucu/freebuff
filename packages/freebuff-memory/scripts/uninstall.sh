@@ -5,6 +5,9 @@ set -eu
 
 HOME_DIR="${HOME:?HOME is required}"
 CONFIG_DIR="${FREEBUFF_CONFIG_DIR:-$HOME/.config/manicode}"
+if [ -z "${FREEBUFF_CONFIG_DIR:-}" ] && [ -n "${NEXT_PUBLIC_CB_ENVIRONMENT:-}" ] && [ "$NEXT_PUBLIC_CB_ENVIRONMENT" != prod ]; then
+  CONFIG_DIR="$HOME/.config/manicode-$NEXT_PUBLIC_CB_ENVIRONMENT"
+fi
 BIN_DIR=""
 PURGE=0
 

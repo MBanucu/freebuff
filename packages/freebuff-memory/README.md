@@ -7,7 +7,9 @@ any change to Freebuff's core code.
 
 Each installation has its own local store:
 
-- config directory: `$FREEBUFF_CONFIG_DIR` (absolute) or `~/.config/manicode`
+- config directory: `$FREEBUFF_CONFIG_DIR` (absolute), or
+  `~/.config/manicode-<env>` when `NEXT_PUBLIC_CB_ENVIRONMENT` is not `prod`,
+  otherwise `~/.config/manicode` (matches `cli/src/utils/config-dir.ts`)
 - memory store: `$FREEBUFF_CONFIG_DIR/memory/` (owner-only files, never shares
   space with `credentials.json`)
 - injected view: `~/.AGENTS.md` — the user knowledge file `sdk/src/run-state.ts`

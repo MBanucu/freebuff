@@ -8,6 +8,9 @@ set -eu
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 HOME_DIR="${HOME:?HOME is required}"
 CONFIG_DIR="${FREEBUFF_CONFIG_DIR:-$HOME/.config/manicode}"
+if [ -z "${FREEBUFF_CONFIG_DIR:-}" ] && [ -n "${NEXT_PUBLIC_CB_ENVIRONMENT:-}" ] && [ "$NEXT_PUBLIC_CB_ENVIRONMENT" != prod ]; then
+  CONFIG_DIR="$HOME/.config/manicode-$NEXT_PUBLIC_CB_ENVIRONMENT"
+fi
 BIN_DIR=""
 MODE="shadow"
 
@@ -56,6 +59,9 @@ WRAPPER="$BIN_DIR/freebuff-memory"
 cat > "$WRAPPER" <<'EOF'
 #!/bin/sh
 CONFIG_DIR="${FREEBUFF_CONFIG_DIR:-$HOME/.config/manicode}"
+if [ -z "${FREEBUFF_CONFIG_DIR:-}" ] && [ -n "${NEXT_PUBLIC_CB_ENVIRONMENT:-}" ] && [ "$NEXT_PUBLIC_CB_ENVIRONMENT" != prod ]; then
+  CONFIG_DIR="$HOME/.config/manicode-$NEXT_PUBLIC_CB_ENVIRONMENT"
+fi
 prev=""
 for arg in "$@"; do
   if [ "$prev" = "--config-dir" ]; then CONFIG_DIR="$arg"; fi
