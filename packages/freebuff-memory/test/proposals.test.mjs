@@ -77,6 +77,11 @@ test('privacy filter rejects credentials, contacts, phones, housing and opaque c
     'The Hardeckstrasse accommodation is in Karlsruhe',
     'Chat room_4acb4db0-5b8b-4ecb-bbfb-d8fa9ab3b305 leaked',
     '-----BEGIN PRIVATE KEY-----',
+    'IBAN DE89 3704 0044 0532 0130 00 belongs to me',
+    'Meet at Musterstraße 12 on Monday',
+    '123 Main Street is the address',
+    'My date of birth is 01.02.1990',
+    'She was diagnosed with something private',
   ]
   for (const text of bad) {
     assert.ok(sensitiveCategory(text), text)

@@ -120,7 +120,13 @@ function writeAgentsFile(paths, content) {
     }
     return
   }
-  writeFileAtomic(paths.homeKnowledgePath, content, 0o600)
+  let mode = 0o600
+  try {
+    mode = fs.statSync(paths.homeKnowledgePath).mode & 0o777
+  } catch {
+    // A new file is owner-only.
+  }
+  writeFileAtomic(paths.homeKnowledgePath, content, mode || 0o600)
 }
 
 /**
@@ -391,19 +397,22 @@ export function approveCandidate(paths, id, options = {}) {
     const index = candidates.pending.findIndex((item) => item.id === id)
     if (index < 0) return { ok: false, reason: 'not_found' }
     const candidate = candidates.pending[index]
-    const validation = validateProposal(candidate)
-    if (!validation.ok) return { ok: false, reason: validation.reason }
+    const validated = validateProposalFields(candidate, { homeDir: paths.homeDir })
+    if (!validated.ok) return { ok: false, reason: validated.reason }
+    const safe = validateProposal(validated.proposal)
+    if (!safe.ok) return { ok: false, reason: safe.reason }
+    const proposal = validated.proposal
 
-    const key = candidate.key || memoryKey(candidate.kind, candidate.text)
+    const key = memoryKey(proposal.kind, proposal.text)
     if (activeKeys(memory).has(key)) return { ok: false, reason: 'already_active' }
     const entry = {
       id: `mem_${key.slice(0, 16)}`,
       key,
       scope: 'global',
-      kind: candidate.kind,
-      text: normalizeMemoryText(candidate.text),
-      confidence: candidate.confidence,
-      source: candidate.source,
+      kind: proposal.kind,
+      text: proposal.text,
+      confidence: proposal.confidence,
+      source: proposal.source,
       proposedAt: candidate.proposedAt,
       approvedAt: now,
       approvedBy: options.by || 'owner',

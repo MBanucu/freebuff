@@ -29,6 +29,11 @@ const SENSITIVE_PATTERNS = [
   ['contact', /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/],
   ['phone', /(?:\+?\d[\d\s().-]{8,}\d)/],
   ['housing_social', /\b(?:Hardeckstr(?:a(?:ss|ß)e)?|Erfrierungsschutz|Kriegsstr(?:a(?:ss|ß)e)?|Notunterkunft|Obdachlosenunterkunft|Obdachlosigkeit|B[uü]rgergeld|Grundsicherung|Jobcenter|Wohnungslos(?:igkeit|e)?|Tafel)\b/i],
+  ['iban', /\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){2,7}(?:[ ]?[A-Z0-9]{1,3})?\b/],
+  ['address', /\b[A-ZÄÖÜ][A-Za-zÄÖÜäöüß.-]+(?:str(?:a(?:ss|ß)e)?|straße|strasse|weg|allee|platz|gasse|ring|damm)\.?\s+\d+[A-Za-z]?\b/i],
+  ['address', /\b\d{1,4}\s+[A-Z][A-Za-z]+(?:\s+[A-Z][A-Za-z]+)?\s+(?:Street|St\.?|Avenue|Ave\.?|Road|Rd\.?|Lane|Ln\.?|Drive|Dr\.?|Boulevard|Blvd\.?|Way|Court|Ct\.?)\b/],
+  ['personal_identity', /\b(?:date\s+of\s+birth|date-of-birth|\bdob\b|born\s+on|born\s+in\s+\d{4}|geboren\s+am|geburtsdatum)\b/i],
+  ['health', /\b(?:diagnos(?:is|ed)|medical\s+record|patient|prescription|medication|disability|depression|anxiety|adhd|hiv|cancer|psychiatr(?:ic|y|ist)|therapy|diagnose|medikament(?:e|en)?|behinderung|psychische\s+erkrankung)\b/i],
 ]
 
 export function sensitiveCategory(value) {

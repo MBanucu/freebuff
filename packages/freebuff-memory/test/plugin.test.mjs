@@ -292,3 +292,54 @@ test('evaluation gates require a held-out split, zero regressions and cost metri
     f.cleanup()
   }
 })
+
+test('stale lock from a dead process is taken over', () => {
+  const f = fixture()
+  try {
+    initPlugin(f.paths, { by: 'tester' })
+    fs.writeFileSync(f.paths.files.lock, '999999\n', { mode: 0o600 })
+    const result = setMemoryMode(f.paths, 'active', { by: 'owner' })
+    assert.equal(result.ok, true)
+    assert.equal(fs.existsSync(f.paths.files.lock), false)
+  } finally {
+    f.cleanup()
+  }
+})
+
+test('approve re-validates a hand-edited candidate before writing', () => {
+  const f = fixture()
+  try {
+    initPlugin(f.paths, { by: 'tester' })
+    setMemoryMode(f.paths, 'active', { by: 'owner' })
+    const queued = queueProposal(f.paths, {
+      scope: 'global', kind: 'lesson', confidence: '0.9',
+      text: 'A valid lesson before tampering.', source: 'test',
+    })
+    assert.equal(queued.ok, true)
+    const id = statusReport(f.paths).pending[0].id
+    const candidates = JSON.parse(fs.readFileSync(f.paths.files.candidates, 'utf8'))
+    candidates.pending[0].text = 'x'.repeat(600)
+    candidates.pending[0].kind = 'not-a-kind'
+    fs.writeFileSync(f.paths.files.candidates, JSON.stringify(candidates))
+    const result = approveCandidate(f.paths, id, { by: 'owner', yes: true })
+    assert.equal(result.ok, false)
+    assert.match(result.reason, /invalid_kind|text_too_long/)
+    assert.equal(statusReport(f.paths).activeEntries.length, 0)
+  } finally {
+    f.cleanup()
+  }
+})
+
+test('existing ~/.AGENTS.md keeps its permission mode when managed blocks change', () => {
+  const f = fixture()
+  try {
+    initPlugin(f.paths, { by: 'tester' })
+    fs.writeFileSync(f.paths.homeKnowledgePath, '# my notes\n', { mode: 0o640 })
+    fs.chmodSync(f.paths.homeKnowledgePath, 0o640)
+    setMemoryMode(f.paths, 'active', { by: 'owner' })
+    assert.equal(fs.statSync(f.paths.homeKnowledgePath).mode & 0o777, 0o640)
+    assert.match(fs.readFileSync(f.paths.homeKnowledgePath, 'utf8'), /# my notes/)
+  } finally {
+    f.cleanup()
+  }
+})

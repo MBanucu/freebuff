@@ -39,8 +39,9 @@ Approaches are entries in a registry (built-in plus optional JSON manifests in
 `$FREEBUFF_CONFIG_DIR/memory/approaches/*.json`). The host refuses to enable an
 approach that writes outside the permission ceiling or writes the same path as
 another enabled approach. External manifests are disabled until the owner
-enables them. Only `global-memory` and the read-only `eval-reports` approach
-have effects in this version.
+enables them and are registry-only in this version: they record a proposal's
+layer, mode, reads and writes, but no external approach code is executed. Only
+`global-memory` and the read-only `eval-reports` approach have effects.
 
 ### Modes
 
@@ -93,10 +94,13 @@ writes go through one locked store API (`withLock`). Candidates do not enter
 the exact unified diff of `~/.AGENTS.md` first (`--yes` is required).
 
 `~/.AGENTS.md` is atomic temp+rename and preserves any user-authored text
-outside the plugin's markers. The memory block has a 6,000-character cap and a
-100-entry playbook cap; over-cap entries are omitted with a visible count and
-stay in the local store. Entries show scope, kind, date and source on every
-line.
+outside the plugin's markers; an existing file keeps its mode bits, and a new
+file is created `0600`. When rollback removes the managed blocks and no user
+text remains, the empty `~/.AGENTS.md` is deleted. The memory block has a
+6,000-character cap and a 100-entry playbook cap; over-cap entries are omitted
+with a visible count and stay in the local store. Entries show scope, kind,
+date and source on every line. The approval preview also shows the candidate's
+stored origin (project / chat / message id) and source.
 
 ## Evaluation, gates and self-improvement policy
 
@@ -149,8 +153,9 @@ Optional `$FREEBUFF_CONFIG_DIR/memory/evaluations.json` shape:
 freebuff-memory dashboard [--port 18085] [--host 127.0.0.1]
 ```
 
-The local dashboard reads only the installation store and binds to loopback by
-default. It shows layer/approach switches, pending candidates with diff-preview
+The local dashboard reads only the installation store, binds to loopback only,
+and requires a per-start CSRF token embedded in its page for every write
+(`Origin`, `Host`, JSON content-type and token are all checked). It shows layer/approach switches, pending candidates with diff-preview
 approval and rejection, active entries with revoke, the generated
 `~/.AGENTS.md` memory view, injection/recall diagnostics, the latest WP10
 numbers and gate state, weakness clusters, policy/permission ceilings, and the

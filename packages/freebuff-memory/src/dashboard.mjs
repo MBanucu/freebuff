@@ -1,4 +1,5 @@
 import http from 'node:http'
+import { randomBytes, timingSafeEqual } from 'node:crypto'
 
 import {
   approveCandidate,
@@ -12,12 +13,13 @@ import {
   statusReport,
 } from './plugin.mjs'
 
-export function dashboardHtml() {
+export function dashboardHtml(csrfToken = '') {
   return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="freebuff-csrf-token" content="${csrfToken}">
 <title>Freebuff self-improvement</title>
 <style>
   :root { color-scheme: light dark; --bg:#111; --card:#1c1c1e; --line:#333; --text:#eee; --muted:#aaa; --ok:#4ade80; --warn:#fbbf24; --bad:#f87171; --accent:#60a5fa; }
@@ -98,9 +100,15 @@ const $ = (id) => document.getElementById(id);
 let state = null;
 let pendingAction = null;
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function originText(o) {
+  if (!o) return 'manual';
+  if (o.type === 'freebuff-chat') return 'Freebuff chat ' + (o.project || '?') + ' / ' + (o.chat || '?') + ' / ' + (o.messageId || 'assistant message');
+  return String(o.type || 'manual');
+}
 
 async function api(action, payload = {}) {
-  const res = await fetch('/api/action', { method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({action, ...payload}) });
+  const token = document.querySelector('meta[name="freebuff-csrf-token"]')?.content || '';
+  const res = await fetch('/api/action', { method:'POST', headers:{'content-type':'application/json','x-freebuff-csrf-token':token}, body: JSON.stringify({action, ...payload}) });
   return await res.json();
 }
 
@@ -149,7 +157,7 @@ function render() {
   $('pending-count').textContent = '(' + s.pending.length + ')';
   $('pending').innerHTML = s.pending.length ? s.pending.map(c =>
     '<div class="card"><div class="row"><strong class="grow">' + esc(c.text) + '</strong></div>'
-    + '<div class="muted">' + esc(c.kind) + ' · confidence ' + esc(c.confidence) + ' · source ' + esc(c.source) + ' · proposed ' + esc(c.proposedAt || '') + '</div>'
+    + '<div class="muted">' + esc(c.kind) + ' · confidence ' + esc(c.confidence) + ' · source ' + esc(c.source) + ' · origin ' + esc(originText(c.origin)) + ' · proposed ' + esc(c.proposedAt || '') + '</div>'
     + '<div class="row" style="margin-top:8px"><button data-preview-approve="' + esc(c.id) + '" class="primary">Approve...</button><button data-reject="' + esc(c.id) + '" class="danger">Reject</button></div></div>'
   ).join('') : '<div class="muted">No pending candidates. In active mode every Freebuff session can propose a truthful MEMORY line; the scanner queues it here.</div>';
 
@@ -246,7 +254,7 @@ document.addEventListener('click', async (event) => {
     const res = await api('preview-approve', { id: t.dataset.previewApprove });
     const r = res.result || {};
     const body = r.ok === false && r.reason === 'confirmation_required'
-      ? '<div class="muted">Candidate: ' + esc(r.candidate?.text || '') + '</div><pre>' + esc(r.diff || '(no ~/.AGENTS.md change while shadow mode is on)') + '</pre>'
+      ? '<div class="muted">Candidate: ' + esc(r.candidate?.text || '') + '<br>Origin: ' + esc(originText(r.candidate?.origin)) + ' · source ' + esc(r.candidate?.source || '') + '</div><pre>' + esc(r.diff || '(no ~/.AGENTS.md change while shadow mode is on)') + '</pre>'
       : '<div class="bad">' + esc(r.reason || 'preview failed') + '</div>';
     openConfirm('Approve memory candidate?', body, async () => {
       const applied = await api('approve', { id: t.dataset.previewApprove });
@@ -300,12 +308,48 @@ async function readBody(req, limit = 64 * 1024) {
   return Buffer.concat(chunks).toString('utf8')
 }
 
+function isLoopbackHost(host, port) {
+  return host === `127.0.0.1:${port}` || host === `localhost:${port}`
+}
+
+function isAllowedOrigin(origin, port) {
+  if (!origin) return true
+  try {
+    const parsed = new URL(origin)
+    return (
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost') &&
+      Number(parsed.port || 80) === port
+    )
+  } catch {
+    return false
+  }
+}
+
+function hasValidToken(req, token) {
+  const provided = req.headers['x-freebuff-csrf-token']
+  if (typeof provided !== 'string' || provided.length !== token.length) return false
+  try {
+    return timingSafeEqual(Buffer.from(provided), Buffer.from(token))
+  } catch {
+    return false
+  }
+}
+
 export function createDashboardServer(paths, options = {}) {
-  return http.createServer(async (req, res) => {
+  const csrfToken = options.csrfToken || randomBytes(24).toString('hex')
+  const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url, 'http://localhost')
+      const localPort = req.socket.localPort
+      res.setHeader('x-content-type-options', 'nosniff')
+      res.setHeader('referrer-policy', 'no-referrer')
+      if (!isLoopbackHost(String(req.headers.host || ''), localPort)) {
+        sendJson(res, 403, { ok: false, error: 'invalid_host' })
+        return
+      }
       if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
-        const page = dashboardHtml()
+        const page = dashboardHtml(csrfToken)
         res.writeHead(200, {
           'content-type': 'text/html; charset=utf-8',
           'cache-control': 'no-store',
@@ -319,6 +363,22 @@ export function createDashboardServer(paths, options = {}) {
         return
       }
       if (req.method === 'POST' && url.pathname === '/api/action') {
+        const contentType = String(req.headers['content-type'] || '')
+          .split(';')[0]
+          .trim()
+          .toLowerCase()
+        if (contentType !== 'application/json') {
+          sendJson(res, 415, { ok: false, error: 'content_type_required' })
+          return
+        }
+        if (!isAllowedOrigin(req.headers.origin, localPort)) {
+          sendJson(res, 403, { ok: false, error: 'invalid_origin' })
+          return
+        }
+        if (!hasValidToken(req, csrfToken)) {
+          sendJson(res, 403, { ok: false, error: 'csrf_token_required' })
+          return
+        }
         const raw = await readBody(req)
         let payload
         try {
@@ -372,10 +432,15 @@ export function createDashboardServer(paths, options = {}) {
       sendJson(res, 500, { ok: false, error: 'internal_error', message: String(error?.message || error) })
     }
   })
+  server.csrfToken = csrfToken
+  return server
 }
 
 export function startDashboard(paths, options = {}) {
   const host = options.host || '127.0.0.1'
+  if (!['127.0.0.1', 'localhost', '::1'].includes(host)) {
+    throw new Error('dashboard must bind to a loopback address')
+  }
   const port = options.port ?? 18085
   const server = createDashboardServer(paths, options)
   return new Promise((resolve, reject) => {

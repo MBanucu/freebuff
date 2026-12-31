@@ -91,7 +91,7 @@ function formatCandidate(candidate) {
     `text: ${candidate.text}`,
   ]
   if (candidate.origin?.type === 'freebuff-chat') {
-    lines.push(`origin: Freebuff chat (${candidate.origin.messageId || 'assistant message'})`)
+    lines.push(`origin: Freebuff chat ${candidate.origin.project || '?'} / ${candidate.origin.chat || '?'} / ${candidate.origin.messageId || 'assistant message'}`)
   } else if (candidate.origin?.type) {
     lines.push(`origin: ${candidate.origin.type}`)
   }
@@ -221,6 +221,7 @@ export async function runCli(argv = process.argv.slice(2)) {
         return result.reason === 'confirmation_required' ? 0 : 1
       }
       if (result.reason === 'confirmation_required') {
+        if (result.candidate) process.stdout.write(`${formatCandidate(result.candidate)}\n`)
         if (result.diff) process.stdout.write(`${result.diff}\n`)
         else process.stdout.write('(no ~/.AGENTS.md change in the current mode)\n')
         return 0

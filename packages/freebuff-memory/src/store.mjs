@@ -56,21 +56,58 @@ export function writeJsonAtomic(file, value, mode = 0o600) {
   writeFileAtomic(file, `${JSON.stringify(value, null, 2)}\n`, mode)
 }
 
+const LOCK_STALE_MS = 10 * 60 * 1000
+
+function lockIsStale(lockPath) {
+  let stat
+  try {
+    stat = fs.statSync(lockPath)
+  } catch (error) {
+    if (error && error.code === 'ENOENT') return true
+    return false
+  }
+  let pid = NaN
+  try {
+    pid = Number.parseInt(fs.readFileSync(lockPath, 'utf8').trim(), 10)
+  } catch {
+    // An empty or unreadable lock falls back to the age check below.
+  }
+  if (Number.isInteger(pid) && pid > 0) {
+    try {
+      process.kill(pid, 0)
+      return false
+    } catch (error) {
+      if (error && error.code === 'ESRCH') return true
+      // EPERM means the process exists but belongs to someone else.
+      if (error && error.code === 'EPERM') return false
+    }
+  }
+  return Date.now() - stat.mtimeMs > LOCK_STALE_MS
+}
+
 export function withLock(paths, fn) {
   ensureMemoryDir(paths.memoryDir)
   const lockPath = paths.files.lock
   let fd = null
-  for (let attempt = 0; attempt < 100; attempt += 1) {
+  for (let attempt = 0; attempt < 150; attempt += 1) {
     try {
       fd = fs.openSync(lockPath, 'wx', 0o600)
       break
     } catch (error) {
       if (!error || error.code !== 'EEXIST') throw error
+      if (lockIsStale(lockPath)) {
+        try {
+          fs.unlinkSync(lockPath)
+        } catch {
+          // Another process may have taken it over first.
+        }
+        continue
+      }
       sleep(20)
     }
   }
   if (fd === null) {
-    throw new Error(`freebuff-memory store is locked: ${lockPath}`)
+    throw new Error(`freebuff-memory store is locked (remove stale lock if no process is running): ${lockPath}`)
   }
   try {
     fs.writeSync(fd, `${process.pid}\n`)
