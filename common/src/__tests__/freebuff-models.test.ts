@@ -569,26 +569,21 @@ describe('freebuff model availability', () => {
     )
   })
 
-  test('Solar Pro 4 exposes Upstage reasoning ladder with medium default', () => {
-    expect(getFreebuffModelEfforts(FREEBUFF_SOLAR_PRO_4_MODEL_ID)).toEqual([
-      'low',
-      'medium',
-      'high',
-      'xhigh',
-      'max',
-    ])
-    expect(getFreebuffModelDefaultEffort(FREEBUFF_SOLAR_PRO_4_MODEL_ID)).toBe(
-      'medium',
-    )
-    expect(getFreebuffModelReasoningEffort(FREEBUFF_SOLAR_PRO_4_MODEL_ID)).toBe(
-      'medium',
-    )
-    // Solar Mini 4 does not opt in.
-    expect(getFreebuffModelEfforts(FREEBUFF_SOLAR_MINI_4_MODEL_ID)).toBeNull()
-    expect(getFreebuffModelDefaultEffort(FREEBUFF_SOLAR_MINI_4_MODEL_ID)).toBeNull()
-    expect(
-      getFreebuffModelReasoningEffort(FREEBUFF_SOLAR_MINI_4_MODEL_ID),
-    ).toBeNull()
+  test('Solar Pro 4 and Solar Mini 4.5 expose Upstage reasoning ladder with medium default', () => {
+    for (const id of [
+      FREEBUFF_SOLAR_PRO_4_MODEL_ID,
+      FREEBUFF_SOLAR_MINI_4_MODEL_ID,
+    ]) {
+      expect(getFreebuffModelEfforts(id)).toEqual([
+        'low',
+        'medium',
+        'high',
+        'xhigh',
+        'max',
+      ])
+      expect(getFreebuffModelDefaultEffort(id)).toBe('medium')
+      expect(getFreebuffModelReasoningEffort(id)).toBe('medium')
+    }
   })
 
   test('MiMo 2.5 remains supported and follows the UI rollout flag', () => {

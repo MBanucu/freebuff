@@ -2792,8 +2792,12 @@ const SOLAR_PRO_4_MODEL = {
  * (web/src/llm-api/openrouter-price-overrides.ts), by operator decision; a
  * list-price invoice from Upstage would be the reason to add a phase there.
  *
- * Reasoning is OFF by default at Upstage (`default_enabled: false`) and the
- * row runs bare; Pro 4 is the row that opts into an effort ladder.
+ * Reasoning runs through the same Upstage `reasoning_effort` parameter as
+ * Pro 4: omitted or null is off, and low/medium/high/xhigh/max turn it on,
+ * with traces returned in `choices[].message.reasoning` (streaming
+ * `delta.reasoning`). `minimal` is omitted because Upstage treats none and
+ * minimal as off. The row defaults to medium so turns think unless the user
+ * picks another rung.
  *
  * FREE AS A PROMOTION from 2026-10-08 (SOLAR_PRICE_CHANGES), open-ended like
  * Pro 4's, and listed beside it in the pickers' Unlimited section.
@@ -2808,6 +2812,12 @@ const SOLAR_MINI_4_MODEL = {
   dataUse: 'training',
   premium: FREEBUFF_SOLAR_MINI_4_ENTITLEMENT.fullAccess.premium,
   multimodal: false,
+  // Upstage's provider-native ladder, ascending, as Pro 4. No `minimal`:
+  // Upstage treats none and minimal as off, and Freebuff has no none effort.
+  // No `ultra`.
+  reasoningEffort: 'medium',
+  efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+  defaultEffort: 'medium',
   isNew: true,
   // As Pro 4's: clear it with the schedule entry that ends the promotion.
   promotional: SOLAR_PROMOTIONAL,
