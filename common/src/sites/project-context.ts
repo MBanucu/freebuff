@@ -6,16 +6,44 @@ export const SITE_DEPLOY_MANIFEST_FILES = [
   'deploy.json',
 ] as const
 
-// The shell accepts && without spaces. Use the same command boundaries for
-// the compatibility hint, preparation and restoring missing npm build tools.
-export const SITE_VITE_BUILD_SCRIPT =
-  /^\s*(?:(tsc|vue-tsc)(?:\s+[\w./=:+-]+)*\s*&&\s*)?vite\s+build(?=\s|&&|$)/
+// The compiler and Vite can each have a package runner, even when the shell
+// chain has no spaces. Group 1 identifies the compiler to restore, if any.
+const runner = /(?:(?:npx|npm\s+exec(?:\s+--)?|pnpm\s+exec|bunx)\s+)?/.source
+const typeCheck = /(tsc|vue-tsc)(?:\s+[\w./=:+-]+)*\s*&&\s*/.source
+export const SITE_VITE_BUILD_SCRIPT = new RegExp(
+  String.raw`^\s*(?:${runner}${typeCheck})?${runner}vite\s+build(?=\s|&&|$)`,
+)
+
+// Follow one root script. A single compiler check may gate the delegation
+// or the target. Group 1 is the compiler, group 2 of the alias is the name.
+// The target can use the same runner as a direct Vite build. It must end
+// at Vite, without flags, another alias or more commands.
+const gate = `(?:${runner}${typeCheck})?`
+// npm requires "run". The other managers also accept the script name directly.
+export const SITE_VITE_BUILD_ALIAS = new RegExp(
+  `^${gate}(?:npm run|(?:pnpm|yarn|bun)(?: run)?) (build-only|build:client|build:web)$`,
+)
+export const SITE_VITE_BUILD_TARGET = new RegExp(`^${gate}${runner}vite build$`)
+
+// The create-vue TypeScript starter runs the type check and Vite in
+// parallel. A build-only script on its own says nothing about what runs.
+export const SITE_VUE_BUILD_SCRIPTS = {
+  build: 'run-p type-check "build-only {@}" --',
+  'build-only': 'vite build',
+  'type-check': 'vue-tsc --build',
+} as const
+export const SITE_SERVER_PACKAGES = [
+  'next',
+  '@sveltejs/kit',
+  'nuxt',
+  'express',
+  'fastify',
+  '@nestjs/core',
+] as const
 
 export type SiteCompatibility = { compatible: boolean; reason?: string }
 
-function objectJson(
-  content: string | undefined,
-): Record<string, unknown> | null {
+function objectJson(content: string | undefined): Record<string, unknown> | null {
   if (
     !content ||
     content.length > SITE_DETECTION_MAX_BYTES ||
@@ -23,7 +51,8 @@ function objectJson(
   )
     return null
   try {
-    const parsed: unknown = JSON.parse(content)
+    // Match the byte readers. The mark still counts toward the size limit.
+    const parsed: unknown = JSON.parse(content.replace(/^\uFEFF/, ''))
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
       ? (parsed as Record<string, unknown>)
       : null
@@ -115,23 +144,24 @@ export function detectSiteCompatibility(input: {
     return { compatible: true, reason: 'Workers build adapter' }
 
   // Ordinary SSR builds and server frameworks need a real Workers adapter.
-  if (
-    [
-      'next',
-      '@sveltejs/kit',
-      'nuxt',
-      'express',
-      'fastify',
-      '@nestjs/core',
-    ].some(has)
-  )
-    return { compatible: false }
+  if (SITE_SERVER_PACKAGES.some(has)) return { compatible: false }
 
+  const vueBuild =
+    has('vue') &&
+    Object.entries(SITE_VUE_BUILD_SCRIPTS).every(
+      ([name, command]) => scripts[name] === command,
+    )
+  const alias = SITE_VITE_BUILD_ALIAS.exec(build.trim())
+  const target = alias && scripts[alias[2]!]
+  const match = typeof target === 'string' && SITE_VITE_BUILD_TARGET.exec(target)
+  const delegated = match && !(alias?.[1] && match[1])
   if (
     names.has('index.html') &&
     (!names.has('package.json') ||
       (has('vite') &&
-        (SITE_VITE_BUILD_SCRIPT.test(build) ||
+        (vueBuild ||
+          delegated ||
+          SITE_VITE_BUILD_SCRIPT.test(build) ||
           /(?:^|\s)vite\s+build(?:\s|$)/.test(build))))
   )
     return {

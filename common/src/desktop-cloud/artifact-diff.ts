@@ -3,7 +3,6 @@ import { carryDocBlockIds, docBlockIds } from './artifact-kinds/doc-block-ids'
 import { applyDocBodyEdit } from './artifact-kinds/doc-blocks'
 import { docTabs, parseTabMarker, splitBlocks, tabOfBlock, type DocBlockEdit, type DocTab } from './artifact-kinds/doc-tabs'
 import { colName, parseAddress, toAddress } from './artifact-kinds/sheet-address'
-import { pdfBodySchema } from './artifact-kinds/pdf'
 
 import type { ArtifactKind } from './artifacts'
 import { boundId, deepEqual, has, idOf, isObj, keyed, parseObject, withoutBoundTo } from './artifact-merge'
@@ -241,10 +240,15 @@ function compute(kind: ArtifactKind, before: string, after: string, ctx: Ctx): C
       diffDoc(before, after, c)
       return { ok: true, entries: c.entries }
     }
+    if (kind === 'video') {
+      diffVideoCode(before, after, c)
+      return { ok: true, entries: c.entries }
+    }
     const b = parseObject(before)
     const a = parseObject(after)
     if (!b || !a) return wholeBody(before, after, 'one version is not valid JSON')
     if (before === after || deepEqual(b, a)) return { ok: true, entries: [] }
+    if (kind === 'pdf') return wholeBody(before, after, 'a PDF has no versions to compare')
     JSON_DIFFS[kind](b, a, c, ctx)
     return { ok: true, entries: c.entries }
   } catch {
@@ -1760,75 +1764,43 @@ const diffDesign: JsonDiff = (b, a, c) => {
   }
 }
 
-const diffPdf: JsonDiff = (b, a, c) => {
-  topLevel(b, a, ['sources', 'pages', 'marks', 'fields'], c)
-  if (!deepEqual(b.sources, a.sources)) {
-    const before = Array.isArray(b.sources) ? b.sources.length : 0
-    const after = Array.isArray(a.sources) ? a.sources.length : 0
-    c.add({
-      id: 'sources', unit: 'source', op: 'changed', label: 'PDF source files',
-      ...textual(String(before), String(after)),
-    })
-  }
-  for (const key of ['pages', 'marks'] as const) {
-    const diffs = diffKeyed(b[key], a[key])
-    if (!diffs) throw new NotComparable()
-    const unit = key === 'pages' ? 'page' : 'mark'
-    for (const d of diffs) {
-      const item = d.after ?? d.before
-      const label = key === 'pages'
-        ? `Page ${(d.afterIndex < 0 ? d.beforeIndex : d.afterIndex) + 1}`
-        : capitalise(typeof item?.kind === 'string' ? item.kind : 'Mark')
-      c.add(
-        { id: `${unit}:${d.id}`, unit, op: d.op, label, ...itemFields(d), ...itemText(d) },
-        jsonRestorer((root) => {
-          const refusal = restoreKeyed(root, rootList(key, label), d, idsOf(b[key]), key === 'pages' ? { min: 1 } : {})
-          if (refusal) return refusal
-          return pdfBodySchema.safeParse(root).success ? null : 'Other PDF edits depend on this change'
-        }),
-      )
-    }
-  }
-  const bf = isObj(b.fields) ? b.fields : {}
-  const af = isObj(a.fields) ? a.fields : {}
-  for (const name of new Set([...Object.keys(bf), ...Object.keys(af)])) {
-    if (deepEqual(bf[name], af[name])) continue
-    c.add({
-      id: `field:${name}`, unit: 'field', op: !has(bf, name) ? 'added' : !has(af, name) ? 'removed' : 'changed',
-      label: name,
-      ...textual(has(bf, name) ? show(bf[name]) : undefined, has(af, name) ? show(af[name]) : undefined),
-    })
-  }
-}
-
-const diffVideo: JsonDiff = (before, after, collector) => {
-  topLevel(before, after, ['clips', 'titles'], collector)
-  for (const { key, noun, labelKey } of [
-    { key: 'clips', noun: 'Clip', labelKey: 'name' },
-    { key: 'titles', noun: 'Title', labelKey: 'text' },
-  ]) {
-    const changes = diffKeyed(before[key], after[key], {})
-    if (!changes) throw new NotComparable()
-    const beforeIds = idsOf(before[key])
-    const list = rootList(key, noun)
-    for (const change of changes) {
-      const name = (change.after ?? change.before)?.[labelKey]
+/**
+ * A video's body is code, so two versions differ by lines. Each run of lines that changed is one
+ * change: lines only in the old code were removed, lines only in the new one added, both where
+ * the code was rewritten in place. Line numbers are the new code's (the old code's for a removal).
+ */
+function diffVideoCode(before: string, after: string, collector: Collector) {
+  const old = before.split('\n')
+  const now = after.split('\n')
+  // Lines compare without their indentation or end spaces: a reindented block did not change.
+  const key = (line: string) => line.trim()
+  const pairs = lcsPairs(old.map(key), now.map(key), ALIGN_LCS_CELLS)
+  if (!pairs) throw new NotComparable()
+  const range = (from: number, count: number) => (count === 1 ? `Line ${from + 1}` : `Lines ${from + 1} to ${from + count}`)
+  let o = 0
+  let n = 0
+  for (const [io, in_] of [...pairs, [old.length, now.length] as [number, number]]) {
+    const removed = old.slice(o, io).filter((line) => line.trim())
+    const added = now.slice(n, in_).filter((line) => line.trim())
+    if (removed.length || added.length) {
+      const op = !added.length ? 'removed' : !removed.length ? 'added' : 'changed'
       collector.add({
-        id: `${key}:${change.id}`, unit: 'element', op: change.op,
-        label: `${noun}${quoted(typeof name === 'string' ? name : change.id)}`,
-        ...itemFields(change),
-        ...itemText(change),
-      }, jsonRestorer((root) => restoreKeyed(root, list, change, beforeIds)))
+        id: `code:${op === 'removed' ? `-${o}` : n}`,
+        unit: 'code block',
+        op,
+        label: op === 'removed' ? `${range(o, io - o)} of the old code` : range(n, in_ - n),
+        ...textual(removed.length ? removed.join('\n') : undefined, added.length ? added.join('\n') : undefined),
+      })
     }
+    o = io + 1
+    n = in_ + 1
   }
 }
 
-const JSON_DIFFS: Record<Exclude<ArtifactKind, 'doc'>, JsonDiff> = {
+const JSON_DIFFS: Record<Exclude<ArtifactKind, 'doc' | 'video' | 'pdf'>, JsonDiff> = {
   sheet: diffSheet,
   slides: diffSlides,
   data: diffData,
   whiteboard: diffWhiteboard,
   design: diffDesign,
-  pdf: diffPdf,
-  video: diffVideo,
 }

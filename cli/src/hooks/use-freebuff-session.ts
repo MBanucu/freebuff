@@ -1213,6 +1213,11 @@ export function useFreebuffSession({
           useFreebuffSessionStore.getState().session !== current
         )
           return
+        // Our hour is over and the server holds nothing for its claim. A claim
+        // buys one hour, so the next admission needs a new one: `apply` below
+        // drops the `ended` status that `restart` reads to rotate it.
+        if (current?.status === 'ended' && response.status === 'none')
+          claimRetired = true
         // Refresh an idle catalog without adopting a different process's slot.
         if (!holdsLiveFreebuffSlot(current) && response.status === 'active') {
           apply(toLandingSession(response))

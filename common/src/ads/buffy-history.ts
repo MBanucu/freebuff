@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { BUFFY_PLACEMENT_SOURCES } from './buffy-placements'
 import { BUFFY_BUBBLE_WEB_PLACEMENTS } from './buffy-bubble'
+import { isMobileAdPlacement } from './mobile-placements'
 
 /** A bounded creative snapshot, never a provider iframe or executable render specification. */
 const url = z
@@ -12,6 +13,15 @@ const url = z
     const parsed = new URL(value)
     return parsed.protocol === 'https:' && !parsed.username && !parsed.password
   })
+// Logos, heroes and cards use the public creative-image route. Keep its
+// opaque token shape in sync with handleCreativeImagePreview. A relative
+// path stays on the reading client's own origin, including on mobile.
+const imageUrl = z.union([
+  z
+    .string()
+    .regex(/^\/api\/ads\/first-party\/creative-image\/[0-9a-fA-F-]{36}$/),
+  url,
+])
 const trackingUrl = z.union([
   url,
   z
@@ -27,7 +37,7 @@ const placements = new Set<string>([
   ...Object.values(BUFFY_BUBBLE_WEB_PLACEMENTS),
 ])
 export const BUFFY_AD_BODY_MAX = 48 * 1024
-export const buffyHistoryAdInputSchema = z.object({
+const snapshot = z.object({
   placementId: z.string().refine((id) => placements.has(id)),
   provider: z.enum(['gravity', 'first_party', 'house']),
   title: z.string().max(300).default(''),
@@ -38,8 +48,8 @@ export const buffyHistoryAdInputSchema = z.object({
   url,
   clickUrl: trackingUrl.optional(),
   impUrl: trackingUrl.optional(),
-  favicon: url.optional(),
-  heroImageUrl: url.optional(),
+  favicon: imageUrl.optional(),
+  heroImageUrl: imageUrl.optional(),
   cards: z
     .array(
       z.object({
@@ -47,26 +57,39 @@ export const buffyHistoryAdInputSchema = z.object({
         title: z.string().max(300),
         url,
         clickUrl: trackingUrl.optional(),
-        imageUrl: url,
+        imageUrl,
       }),
     )
     .max(5)
     .optional(),
 })
+export const buffyHistoryAdInputSchema = snapshot.refine(
+  (ad) =>
+    ad.provider === 'first_party' ||
+    !(
+      ad.favicon?.startsWith('/') ||
+      ad.heroImageUrl?.startsWith('/') ||
+      ad.cards?.some((card) => card.imageUrl.startsWith('/'))
+    ),
+  'Only first-party ads may use local creative images',
+)
 export type BuffyHistoryAdInput = z.infer<typeof buffyHistoryAdInputSchema>
-export const buffyHistoryAdSchema = buffyHistoryAdInputSchema.extend({
+export const buffyHistoryAdSchema = buffyHistoryAdInputSchema.safeExtend({
   savedAt: z.number().finite(),
 })
 export type BuffyHistoryAd = z.infer<typeof buffyHistoryAdSchema>
 export type SavedBuffyAd = { ad: BuffyHistoryAd; created: boolean }
 
-/** The message never expires. Only its temporary tracking capability does. */
+/** Web and hosted Desktop can open saved destinations, but only the originating
+ * app can redeem a native first-party click. Gravity links work across devices. */
 export function buffyHistoryAdLinks(
   ad: BuffyHistoryAd,
   now = Date.now(),
 ): BuffyHistoryAd {
   const trackingMs = (ad.provider === 'first_party' ? 72 : 24) * 60 * 60_000
-  if (now - ad.savedAt < trackingMs) return ad
+  const nativeClick =
+    ad.provider === 'first_party' && isMobileAdPlacement(ad.placementId)
+  if (!nativeClick && now - ad.savedAt < trackingMs) return ad
   return {
     ...ad,
     clickUrl: ad.url,

@@ -96,6 +96,9 @@ export interface FreebuffSubscriptionTierOffer {
   dailyPremiumSessions: number
   /** Plain-language constraints for the plan card and the paywall. */
   disclaimers: string[]
+  /** The card's words, where they are not the compiled ones: an account on
+   *  the unified slider (constants' `freebuffUnifiedPlanCopy`). */
+  planCopy?: { pitch: string; features: readonly string[] }
   /** True for the tier the caller currently holds. */
   current: boolean
   /** True when this tier is above the caller's current one. */
@@ -115,6 +118,10 @@ export interface FreebuffSubscriptionTierOffer {
    * AutoPay cap. Optional on old servers; absent means no.
    */
   yearlyPrepaidPurchasable?: boolean
+  /** Other currencies the buyer may choose at checkout (body `currency`), by
+   *  lowercase code, in whole units (1499 is ₹1,499). Only a new Premium or
+   *  Ultra plan on the unified slider; absent means US dollars alone. */
+  localPrices?: Record<string, { price: number; firstPeriodPrice: number }>
 }
 
 /**
@@ -528,8 +535,8 @@ export interface FreebuffSubscriptionInfo {
   /** That plan as an early-user plan (`freebuffEarlyUserPlan`): its price,
    *  perks and the notice. Subscriptions route only; absent otherwise. */
   earlyUserPlan?: FreebuffEarlyUserPlan
-  /** No plan, and on the cost ladder's slider, which has no hours: Billing
-   *  hides the daily pool. Subscriptions route only. */
+  /** On the unified slider, or with no plan on the cost ladder's: neither has
+   *  hours, so Billing hides the daily pool and buying. Subscriptions route only. */
   onCostLadder?: boolean
   /**
    * Which limit the caller is currently up against, if any. What turns the
@@ -1134,6 +1141,10 @@ export type FreebuffSessionAdmissionResponse = (
        * when it opens again.
        */
       dailyLimitReached?: boolean
+      /** The unified slider's limit on chats at a time: how many the account
+       *  may run, one of them already another chat. The composer shows its
+       *  paywall; a client that does not know it shows `availableHours`. */
+      parallelLimit?: number
     }
   | {
       /** Account is banned. Returned from every endpoint so banned bots can't

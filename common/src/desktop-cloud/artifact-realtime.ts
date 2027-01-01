@@ -133,7 +133,7 @@ export type ArtifactPeer = {
   pointer: ArtifactPresencePointer[] | null
   /** Epoch ms the server last heard from it. */
   at: number
-  /** The agent (drawn with Buffy's head); never sent by the server, added by the client. */
+  /** The agent (drawn with Buffy's head): the server's own entry while it edits, else added by the client. */
   agent?: boolean
 }
 
@@ -141,7 +141,7 @@ export type ArtifactLiveHello = {
   v: 1
   /** The stored revision when the stream opened: a tab behind it reconciles at once. */
   revision: number
-  /** This tab's own peer id (its entry is left out of `presence` frames it receives). */
+  /** This tab's own peer id (its account's entries are left out of `presence` frames it receives). */
   you: string | null
 }
 

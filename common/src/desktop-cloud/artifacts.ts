@@ -2,6 +2,7 @@ import { z } from 'zod/v4'
 
 import { videoCommentAnchorSchema } from './artifact-kinds/video-targets'
 import { artifactSaveMergeRequestSchema } from './artifact-save-merge'
+import { mobileClientPlatform, type WorkspaceClientPlatform } from '../util/client-platform'
 
 /**
  * Freebuff artifacts: hosted, agent-authored things a user keeps, edits and
@@ -71,36 +72,13 @@ export type ArtifactKind = (typeof ARTIFACT_KINDS)[number]
 export const artifactKindSchema = z.enum(ARTIFACT_KINDS)
 
 /**
- * Artifact kinds offered for creation. PDF needs account access and Video uses the
- * configured workspace origin.
+ * Artifact kinds offered for creation. The iOS and Android apps cannot open a PDF artifact or a
+ * video, so a message sent from one is not offered them.
  */
-export function workspaceArtifactKinds(
-  publicOrigin?: string,
-  isAdmin?: boolean | null,
-): readonly ArtifactKind[] {
-  return ARTIFACT_KINDS.filter((kind) => {
-    if (kind === 'pdf') return canCreatePdfArtifact(isAdmin)
-    if (kind === 'video') return canCreateVideoArtifact(publicOrigin)
-    return true
-  })
-}
-
-export function canCreatePdfArtifact(isAdmin: boolean | null | undefined): boolean {
-  return isAdmin === true
-}
-
-/** A developer's own dev server (`bun lab`, `dev:ui`): a loopback origin with a port. */
-const LOCAL_DEV_ORIGIN = /^http:\/\/(localhost|127\.0\.0\.1):\d+$/
-
-const VIDEO_ARTIFACT_ORIGINS: readonly string[] = [
-  'https://2.staging.freebuff.com',
-  'https://5.staging.freebuff.com',
-  'https://staging-2-auth.freebuffweb.site',
-]
-
-/** This gate uses the configured workspace origin, never an origin supplied by the caller. */
-export function canCreateVideoArtifact(publicOrigin?: string): boolean {
-  return VIDEO_ARTIFACT_ORIGINS.includes(publicOrigin ?? '') || LOCAL_DEV_ORIGIN.test(publicOrigin ?? '')
+export function workspaceArtifactKinds(clientPlatform?: WorkspaceClientPlatform): readonly ArtifactKind[] {
+  return mobileClientPlatform(clientPlatform)
+    ? ARTIFACT_KINDS.filter((kind) => kind !== 'pdf' && kind !== 'video')
+    : ARTIFACT_KINDS
 }
 
 /** Design authoring, and its compact canvas, are available wherever artifacts are. */
@@ -108,7 +86,8 @@ export function canCreateDesignArtifact(_publicOrigin?: string): boolean {
   return true
 }
 
-export const ARTIFACT_BODY_FORMATS = ['markdown', 'json'] as const
+/** `code` is a video: one file of JSX that the video engine runs. */
+export const ARTIFACT_BODY_FORMATS = ['markdown', 'json', 'code'] as const
 export type ArtifactBodyFormat = (typeof ARTIFACT_BODY_FORMATS)[number]
 
 /** What a link or an invite lets someone do. `owner` is never granted. */
@@ -179,7 +158,7 @@ export const artifactCreateRequestSchema = z
   .object({
     kind: artifactKindSchema,
     title,
-    body: artifactEncodedBodySchema,
+    body: artifactEncodedBodySchema.optional(),
     chatId: optionalId,
     projectId: optionalId,
     /** Made from another artifact the creator can open (a duplicate): recorded for "Made from …". */
@@ -187,12 +166,14 @@ export const artifactCreateRequestSchema = z
     sourceLinkToken: z.string().max(64).optional(),
   })
   .strict()
+  .refine(({ kind, body }) => kind === 'pdf' || body !== undefined, { path: ['body'], error: 'Required' })
 export type ArtifactCreateRequest = z.infer<typeof artifactCreateRequestSchema>
 
 export const artifactPdfCreateQuerySchema = z.object({
   title,
   chatId: optionalId,
   projectId: optionalId,
+  runId: optionalId,
 }).strict()
 
 /** A link's editor saves or renames by presenting the link token. */
@@ -539,6 +520,13 @@ const anchorId = z.string().min(1).max(200)
 /** Elements one whiteboard comment anchor names at most (a multi-selection). */
 export const ARTIFACT_ANCHOR_MAX_ELEMENTS = 50
 const coord = z.number().finite().min(-1e6).max(1e6)
+export const ARTIFACT_ANCHOR_MAX_LINES = 200
+const pdfAnchorRect = z.object({
+  x: coord.nonnegative(),
+  y: coord.nonnegative(),
+  width: coord.positive(),
+  height: coord.positive(),
+}).strict()
 /**
  * A doc block's stable id (doc-block-ids.ts: `b-<hash>` derived, or a kept one), as the sidecar
  * holds it. A doc anchor and a doc view selection carry it beside the block index: an anchor
@@ -588,12 +576,9 @@ export const artifactCommentAnchorSchemas = {
   pdf: z.object({
     kind: z.literal('pdf'),
     pageId: anchorId,
-    rect: z.object({
-      x: coord.nonnegative(),
-      y: coord.nonnegative(),
-      width: coord.positive(),
-      height: coord.positive(),
-    }).strict(),
+    rect: pdfAnchorRect,
+    /** The lines of text it is on. The words are read from the file, never kept. */
+    lines: z.array(pdfAnchorRect).min(1).max(ARTIFACT_ANCHOR_MAX_LINES).optional(),
   }).strict(),
   video: videoCommentAnchorSchema,
 } satisfies Record<ArtifactKind, z.ZodType>
@@ -818,13 +803,159 @@ export type ArtifactAssetContentType = (typeof ARTIFACT_ASSET_CONTENT_TYPES)[num
 export type ArtifactImageContentType = (typeof ARTIFACT_IMAGE_CONTENT_TYPES)[number]
 export type ArtifactVideoContentType = (typeof ARTIFACT_VIDEO_CONTENT_TYPES)[number]
 export type ArtifactAudioContentType = (typeof ARTIFACT_AUDIO_CONTENT_TYPES)[number]
-export const ARTIFACT_ASSET_MAX_BYTES = 5 * 1024 * 1024
-export const ARTIFACT_PDF_MAX_BYTES = 20 * 1024 * 1024
+/** One picture. */
+export const ARTIFACT_ASSET_MAX_BYTES = 20 * 1024 * 1024
+export const ARTIFACT_PDF_MAX_BYTES = 25 * 1024 * 1024
 export const ARTIFACT_PDF_MAX_PAGES = 500
-export const ARTIFACT_VIDEO_ASSET_MAX_BYTES = 20 * 1024 * 1024
-export const ARTIFACT_AUDIO_ASSET_MAX_BYTES = 20 * 1024 * 1024
+
+export const ARTIFACT_PDF_ERROR_CODES = [
+  'pdf_stale',
+  'pdf_refused',
+  'pdf_history_full',
+  'pdf_nothing_to_undo',
+  'pdf_not_your_edit',
+  'pdf_version_gone',
+  'pdf_rate_limited',
+  'pdf_too_large',
+  'pdf_busy',
+  'pdf_timeout',
+  'pdf_old_client',
+] as const
+export type ArtifactPdfErrorCode = (typeof ARTIFACT_PDF_ERROR_CODES)[number]
+
+export const ARTIFACT_PDF_STEP_REQUEST_MAX_BYTES = 160 * 1024
+export const artifactPdfCheckpointRequestSchema = z
+  .object({
+    saveId: z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/),
+    expectedRevision: z.number().int().min(1),
+    linkToken,
+  })
+  .strict()
+export const artifactPdfMoveRequestSchema = artifactPdfCheckpointRequestSchema.extend({
+  stepId: z.string().min(1).max(64),
+  through: z.string().min(1).max(64).optional(),
+})
+export const artifactPdfStepRequestSchema = artifactPdfCheckpointRequestSchema.extend({
+  step: z.looseObject({}),
+})
+/** The most edits one request saves. */
+export const ARTIFACT_PDF_STEPS_MAX = 30
+export const artifactPdfStepsRequestSchema = artifactPdfCheckpointRequestSchema.extend({
+  after: z.string().max(64).optional(),
+  steps: z.array(z.looseObject({ id: z.string() })).min(1).max(ARTIFACT_PDF_STEPS_MAX),
+})
+
+export const ARTIFACT_PDF_WORDS_REQUEST_MAX_BYTES = 4 * 1024 * 1024
+export const ARTIFACT_PDF_WORDS_MAX_BYTES = 24 * 1024 * 1024
+export const ARTIFACT_PDF_WORDS_REQUEST_MAX_PAGES = 20
+const pdfPoint = z.tuple([z.number(), z.number()])
+export const artifactPdfWordsRequestSchema = z
+  .object({
+    linkToken,
+    source: z.string().regex(/^([0-9a-f]{64}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/),
+    pages: z
+      .array(
+        z
+          .object({
+            page: z.number().int().min(1).max(ARTIFACT_PDF_MAX_PAGES),
+            state: z.enum(['read', 'partly', 'empty', 'unreadable']),
+            words: z
+              .array(
+                z
+                  .object({
+                    text: z.string().min(1).max(200),
+                    quad: z.tuple([pdfPoint, pdfPoint, pdfPoint, pdfPoint]),
+                  })
+                  .strict(),
+              )
+              .max(20_000),
+          })
+          .strict()
+          .refine(({ state, words }) => (state === 'read' || state === 'partly') === words.length > 0),
+      )
+      .min(1)
+      .max(ARTIFACT_PDF_WORDS_REQUEST_MAX_PAGES)
+      .refine((pages) => new Set(pages.map(({ page }) => page)).size === pages.length),
+  })
+  .strict()
+export type PdfReadPage = z.infer<typeof artifactPdfWordsRequestSchema>['pages'][number]
+export type PdfPageReadState = PdfReadPage['state'] | 'unread'
+export type PdfReadingPage = { page: number; state: PdfPageReadState }
+
+export type PdfReading = {
+  source: string
+  words: string | null
+  pages: PdfReadingPage[]
+}
+
+export type PdfPermissions = {
+  modify: boolean
+  annotate: boolean
+  fillForms: boolean
+  assemble: boolean
+  copy: boolean
+  print: boolean
+}
+
+/** What may be done to a PDF after these steps: an unlock step lifts what its owner forbade. */
+export const pdfPermissionsAfter = (
+  permissions: PdfPermissions,
+  steps: readonly { actions: readonly { type: string }[] }[],
+): PdfPermissions =>
+  steps.some(({ actions }) => actions.some(({ type }) => type === 'unlock'))
+    ? {
+        modify: true,
+        annotate: true,
+        fillForms: true,
+        assemble: true,
+        copy: true,
+        print: true,
+      }
+    : permissions
+
+export type PdfSync<Page, Step> = {
+  revision: number
+  baseId: string
+  order: string[]
+  applied: number
+  steps: Step[]
+  pages: Page[]
+  basePageIds: string[]
+  signed: boolean
+  permissions: PdfPermissions
+  holdsRemovedContent: boolean
+  reading: PdfReading[]
+}
+
+export type PdfSaveResult<Page, Step, Report> =
+  | { status: 'saved'; sync: PdfSync<Page, Step>; report: Report | null; undoCleared?: true }
+  | { status: 'duplicate'; sync: PdfSync<Page, Step> }
+  /** `step` is the place in the request of the one that changed nothing. */
+  | { status: 'nothing'; report: Report; step?: number }
+
+/**
+ * One video or sound file that travels THROUGH our servers whole (the upload route's raw body),
+ * which hold it in memory: only where storage takes no pieces. Everywhere else a file goes in
+ * pieces (`ARTIFACT_MEDIA_UPLOAD_*`).
+ */
+export const ARTIFACT_VIDEO_ASSET_MAX_BYTES = 50 * 1024 * 1024
+export const ARTIFACT_AUDIO_ASSET_MAX_BYTES = 50 * 1024 * 1024
+/**
+ * One file of a video sent to storage in pieces, so no server ever holds it whole: the editor's
+ * Media panel, and a file the agent names by its path on the user's computer or a Cloud computer.
+ * A browser sends each piece through our servers, which pass it on and hold one piece at a time
+ * (`ARTIFACT_UPLOAD_PIECE_HEADER`), so the bucket needs no rule for browsers; a computer PUTs
+ * each piece to storage itself, by a signed link. The server reads such a file by byte range
+ * only (its type, its facts, its speech).
+ */
+export const ARTIFACT_MEDIA_UPLOAD_MAX_BYTES = 500 * 1024 * 1024
+/** One piece of such a file; every piece but the last is exactly this long. */
+export const ARTIFACT_MEDIA_UPLOAD_PART_BYTES = 20 * 1024 * 1024
+/** How long a begun upload's piece links work. */
+export const ARTIFACT_MEDIA_UPLOAD_MINUTES = 60
 export const ARTIFACT_ASSETS_MAX = 200
-export const ARTIFACT_ASSETS_MAX_TOTAL_BYTES = 100 * 1024 * 1024
+/** All files of one artifact. */
+export const ARTIFACT_ASSETS_MAX_TOTAL_BYTES = 1024 * 1024 * 1024
 /** New uploads one account may make per hour, across artifacts. */
 export const ARTIFACT_ASSET_UPLOADS_PER_HOUR = 120
 /** A side longer than this is refused (decoders and canvases choke first). */
@@ -832,11 +963,40 @@ export const ARTIFACT_ASSET_MAX_SIDE = 16_384
 /** Pixels one image may decode to (a small file can decode to gigabytes of RGBA and crash a tab). */
 export const ARTIFACT_ASSET_MAX_PIXELS = 50_000_000
 
+/** One spoken word of a media file: the word, and when it starts and ends in the file, in seconds. */
+const artifactMediaWordSchema = z.tuple([z.string().max(120), z.number().nonnegative(), z.number().nonnegative()])
+
+/**
+ * What a media file of a video is, read from the file by the server when it is added: how long
+ * it runs, its picture size, whether it has sound, and the words spoken in it with their times.
+ * The agent cuts footage by these words, and the editor's captions draw them.
+ */
+export const artifactMediaNoteSchema = z.object({
+  /** Seconds. Absent for a still picture. */
+  duration: z.number().nonnegative().max(86_400).optional(),
+  width: z.number().int().positive().max(100_000).optional(),
+  height: z.number().int().positive().max(100_000).optional(),
+  hasVideo: z.boolean().optional(),
+  hasAudio: z.boolean().optional(),
+  /**
+   * `ready` with the words; `none` when no speech was found; `unreadable` when the sound could
+   * not be read or runs longer than speech is read for. Absent while nobody has asked yet.
+   */
+  speech: z.object({
+    status: z.enum(['ready', 'none', 'unreadable']),
+    words: z.array(artifactMediaWordSchema).max(4_000).optional(),
+    /** Why the speech was not read, for the person. */
+    reason: z.string().max(200).optional(),
+  }).optional(),
+})
+export type ArtifactMediaNote = z.infer<typeof artifactMediaNoteSchema>
+
 export type ArtifactAsset = {
   id: string
   contentType: ArtifactAssetContentType
   bytes: number
   sha256: string
+  /** In a video, the name its code uses for this file (`src="intro.mp4"`), unique in the video. */
   filename?: string
   /** From the image header; null when it could not be read cheaply. */
   width: number | null
@@ -844,11 +1004,78 @@ export type ArtifactAsset = {
   createdAt: string
   /** `/_asset/<id>`, ready to put in a body. */
   ref: string
+  /** A video's media only. */
+  media?: ArtifactMediaNote
 }
 export type ArtifactAssetListResponse = { assets: ArtifactAsset[] }
+
+/** The sizes of a file's pieces, in order: all `ARTIFACT_MEDIA_UPLOAD_PART_BYTES` but the last. */
+export function artifactMediaUploadPartSizes(bytes: number): number[] {
+  const sizes: number[] = []
+  for (let left = bytes; left > 0; left -= ARTIFACT_MEDIA_UPLOAD_PART_BYTES)
+    sizes.push(Math.min(left, ARTIFACT_MEDIA_UPLOAD_PART_BYTES))
+  return sizes
+}
+/** `POST artifacts/:id/assets/uploads`: a file of this many bytes is about to be sent to storage. */
+export const artifactMediaUploadBeginSchema = z
+  .object({ bytes: z.number().int().min(1).max(ARTIFACT_MEDIA_UPLOAD_MAX_BYTES) })
+  .strict()
+/**
+ * What names one begun upload: `id` is ours and `storage` is the storage's own. Neither grants
+ * anything by itself: finishing checks the caller's access to the artifact again.
+ */
+export const artifactMediaUploadRefSchema = z
+  .object({ id: z.uuid(), storage: z.string().min(1).max(1024) })
+  .strict()
+export type ArtifactMediaUploadRef = z.infer<typeof artifactMediaUploadRefSchema>
+/**
+ * A begun upload for a computer: PUT piece N (`artifactMediaUploadPartSizes`) to `parts[N]`, with
+ * exactly its bytes as the body and no other header, then finish.
+ */
+export type ArtifactMediaUploadBegun = { upload: ArtifactMediaUploadRef; parts: string[] }
+/** `POST artifacts/:id/assets/uploads` answers a browser with this: it sends its pieces through here. */
+export type ArtifactMediaUploadBegunResponse = Pick<ArtifactMediaUploadBegun, 'upload'>
+/**
+ * The header of one piece a browser sends through our servers, as the raw body of
+ * `POST artifacts/:id/assets/uploads/:uploadId/:part` or `POST runs/:runId/renders/:eventId/file/parts/:part`
+ * (parts count from 1): the begun upload it belongs to in storage, and the whole file's length,
+ * which says how long this piece must be. It grants nothing: the route checks the caller as the
+ * begin did, and storage refuses a piece of an upload that was not begun at that key.
+ */
+export const ARTIFACT_UPLOAD_PIECE_HEADER = 'x-freebuff-upload-piece'
+export const artifactUploadPieceSchema = z
+  .object({ storage: z.string().min(1).max(1024), bytes: z.number().int().min(1).max(ARTIFACT_MEDIA_UPLOAD_MAX_BYTES) })
+  .strict()
+export type ArtifactUploadPiece = z.infer<typeof artifactUploadPieceSchema>
+export const artifactUploadPieceHeader = (piece: ArtifactUploadPiece): string => encodeURIComponent(JSON.stringify(piece))
+/** The header's piece, or null when it is absent or not one. */
+export function parseArtifactUploadPiece(value: string | null): ArtifactUploadPiece | null {
+  if (!value || value.length > 4096) return null
+  try {
+    const parsed = artifactUploadPieceSchema.safeParse(JSON.parse(decodeURIComponent(value)))
+    return parsed.success ? parsed.data : null
+  } catch {
+    return null
+  }
+}
+/**
+ * `POST artifacts/:id/assets/:assetId/speech`: the file with its note. `missing` says the speech
+ * was not read for a reason that may pass (the account's speech allowance, the provider), so the
+ * note has none and a later call may read it.
+ */
+export type ArtifactMediaSpeechResponse = { asset: ArtifactAsset; missing?: 'limited' | 'unavailable' | 'not_set_up' }
 export type ArtifactCopySlideResponse = ArtifactResponse & { copiedId: string; assets: ArtifactAsset[] }
 
 export const ARTIFACT_ASSET_FILENAME_MAX = 255
+/** `POST artifacts/:id/assets/uploads/finish`: every piece is in; the answer is the file, as an upload's. */
+export const artifactMediaUploadFinishSchema = z
+  .object({
+    upload: artifactMediaUploadRefSchema,
+    bytes: z.number().int().min(1).max(ARTIFACT_MEDIA_UPLOAD_MAX_BYTES),
+    filename: z.string().max(ARTIFACT_ASSET_FILENAME_MAX).optional(),
+  })
+  .strict()
+export type ArtifactMediaUploadFinish = z.infer<typeof artifactMediaUploadFinishSchema>
 
 /** Keep the upload's basename and discard path separators, control bytes and empty names. */
 export function cleanArtifactAssetFilename(value?: string): string | undefined {
