@@ -26,7 +26,7 @@ function jsonSides<T>(make: (i: number) => T, count: number, wrap: (items: T[]) 
   return { base: JSON.stringify(wrap(items)), mine: JSON.stringify(wrap(side('mine', 37, 0))), theirs: JSON.stringify(wrap(side('theirs', 41, 0))) }
 }
 
-export function bigBodies(kind: ArtifactKind): Sides {
+export function bigBodies(kind: Exclude<ArtifactKind, 'pdf'>): Sides {
   switch (kind) {
     case 'doc': {
       const count = fill(210)
@@ -102,39 +102,18 @@ export function bigBodies(kind: ArtifactKind): Sides {
         theirs: JSON.stringify(tree((node, f, l) => ((f * per + l) % 41 === 0 ? { ...node, text: `${node.text} edited` } : node))),
       }
     }
-    case 'pdf': {
-      const asset = '00000000-0000-0000-0000-000000000001'
-      const pages = 50
-      return jsonSides(
-        // At the kind's cap of 2,000 marks; long notes make it 1 MiB.
-        (i) => ({ id: `m${i}`, pageId: `p${i % pages}`, author: 'user', color: 'yellow', kind: 'highlight', rects: [{ x: 12, y: 15, width: 20, height: 10 }], text: sentence(i, 400) }),
-        1900,
-        (marks) => ({
-          version: 1,
-          sources: [{ assetId: asset, pageCount: pages, byteSize: 1024, pageDimensions: Array.from({ length: pages }, () => ({ width: 612, height: 792 })) }],
-          pages: Array.from({ length: pages }, (_, p) => ({ id: `p${p}`, sourceAssetId: asset, sourcePageIndex: p, rotation: 0 })),
-          marks,
-          fields: {},
-          flatten: false,
-        }),
-        (mark: any, side) => (side === 'mine' ? { ...mark, color: 'green' } : { ...mark, text: `${mark.text} edited` }),
-      )
-    }
     case 'video': {
-      // A real project is far smaller (600 captions at most); long caption texts make it 1 MiB.
-      const asset = '/_asset/11111111-1234-1234-1234-123456789abc'
-      return jsonSides(
-        (i) => ({ id: `k${i}`, assetRef: asset, text: sentence(i, 1600), sourceInFrame: i, sourceOutFrame: i + 10 }),
-        600,
-        (captions) => ({
-          version: 1, title: 'Cut', fps: 30, aspect: 'landscape',
-          media: [{ kind: 'video', assetRef: asset, name: 'Source', sourceDurationFrames: 9000 }],
-          clips: [{ id: 'c1', kind: 'video', assetRef: asset, name: 'Source', sourceInFrame: 0, sourceOutFrame: 9000, muted: false, sourceDurationFrames: 9000 }],
-          titles: [],
-          captions,
-        }),
-        (caption: any, side) => (side === 'mine' ? { ...caption, sourceOutFrame: caption.sourceOutFrame + 1 } : { ...caption, text: `${caption.text} edited` }),
-      )
+      // A video is its code, merged by lines. The store takes far less (120,000 characters): this
+      // is the merge's own bound, with an edit every few dozen lines from top to bottom.
+      const count = fill(150)
+      const lines = Array.from({ length: count }, (_, i) => `        <text id="t${i}" x={${i % 1900}} y={${i % 1000}} color="#ffffff">${sentence(i, 80)}</text>`)
+      const side = (every: number, change: (line: string) => string) => lines.map((line, i) => (i % every === 0 ? change(line) : line))
+      const join = (list: string[]) => ['export default function Video() {', '  return (', '    <stage>', '      <scene id="s1" width={1920} height={1080}>', ...list, '      </scene>', '    </stage>', '  )', '}', ''].join('\n')
+      return {
+        base: join(lines),
+        mine: join(side(37, (line) => line.replace(' x={', ' opacity={50} x={'))),
+        theirs: join(side(41, (line) => line.replace(/\.<\/text>$/, '!</text>'))),
+      }
     }
     default:
       throw new Error(`no big body for ${kind}`)

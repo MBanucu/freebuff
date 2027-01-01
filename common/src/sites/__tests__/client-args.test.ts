@@ -340,7 +340,6 @@ describe('a rejected argument says which one', () => {
       [409, 'opennext_binding_conflict', 'reserved Next.js binding'],
       [409, 'realtime_binding_conflict', 'reserved realtime binding'],
       [409, 'auth_binding_conflict', 'reserved auth variable'],
-      [429, 'operation_limit', 'daily Sites mutation limit'],
       [400, 'asset_config_too_large', '128 KiB'],
       [503, 'realtime_dispatcher_not_ready', 'Realtime routing'],
     ] as const) {
@@ -390,9 +389,63 @@ describe('a rejected argument says which one', () => {
     )
     expect(named.message).toContain('server text')
 
-    // Every other provider-read failure keeps the generic 502 copy.
+    // Its sibling no longer falls through to the generic 502 copy either: a
+    // failed traffic, table or storage read is not Sites being down, and
+    // saying so told 127 owners in a week that their hosting had failed.
     const other = await read(client({ error: 'sites_data_unavailable' }))
-    expect(other.message).toContain('Try again shortly')
+    expect(other.message).not.toContain('Try again shortly')
+    expect(other.message).toContain('Your site is unaffected')
+
+    // Anything this map still does not name keeps the generic 502 copy.
+    const unknown = await read(client({ error: 'something_else_entirely' }))
+    expect(unknown.message).toContain('Try again shortly')
+  })
+
+  /**
+   * The per-environment mutation cap counts a rolling 24 hours, so only the
+   * server knows when it frees; the client's own copy said "Try again
+   * tomorrow", which is wrong for a cap reached late in the day.
+   * 2026-12-21: 992 refusals from 24 owners in a day, almost all
+   * `POST deployments`.
+   */
+  test('the mutation cap keeps the server sentence that says when it frees', async () => {
+    const refusing = (body: unknown) =>
+      new SitesClient({
+        getToken: () => 'token',
+        host: 'https://example.invalid',
+        originApp: 'desktop',
+        getRetryDelayMs: 0,
+        fetcher: async () =>
+          Response.json(body, {
+            status: 429,
+            headers: { 'Retry-After': '85200' },
+          }),
+      })
+
+    await expect(
+      refusing({
+        error: 'operation_limit',
+        message:
+          'This environment has used all 100 Sites changes allowed in any 24 hours. The window rolls rather than resetting at midnight: the next change frees in 23 hours 40 minutes.',
+      }).request('/11111111-1111-4111-8111-111111111111/environments/preview/deployments', 'POST'),
+    ).rejects.toMatchObject({
+      status: 429,
+      serverCode: 'operation_limit',
+      message: expect.stringContaining('frees in 23 hours 40 minutes'),
+      retryAfterMs: 85_200_000,
+    })
+
+    // Without a server sentence it still says what the cap is, never the
+    // generic "Sites usage limit reached" 429 copy.
+    await expect(
+      refusing({ error: 'operation_limit' }).request(
+        '/11111111-1111-4111-8111-111111111111/environments/preview/deployments',
+        'POST',
+      ),
+    ).rejects.toMatchObject({
+      status: 429,
+      message: expect.stringContaining('100 Sites changes allowed in any 24 hours'),
+    })
   })
 
   test('idempotent GET retries once on transient 502/503/504 or transport drop, never on mutations or timeouts', async () => {
@@ -591,8 +644,8 @@ describe('a rejected argument says which one', () => {
       expect({ path, method, attempts: await attempts(path, method, body) }).toEqual({ path, method, attempts: 1 })
   })
 
-  test('a renewed usage cooldown can use only the time left from the first wait', async () => {
-    const publish = (seconds: number[], signal?: AbortSignal) => {
+  test('a renewed usage cooldown stays within the caller’s total wait budget', async () => {
+    const publish = (seconds: number[], signal?: AbortSignal, mode?: string) => {
       const key = crypto.randomUUID()
       const client = new SitesClient({
         getToken: () => crypto.randomUUID(),
@@ -611,6 +664,19 @@ describe('a rejected argument says which one', () => {
               )
         },
       })
+      if (mode)
+        return client.runToolWithContext(
+          'sites_set_published',
+          {
+            siteId: crypto.randomUUID(),
+            environment: 'production',
+            published: true,
+            requestId: key,
+          },
+          '/workspace',
+          mode,
+          signal,
+        )
       return client.request(
         '/site/environments/production/deployments',
         'POST',
@@ -629,6 +695,14 @@ describe('a rejected argument says which one', () => {
     await expect(publish([10, 0], signal)).rejects.toMatchObject(refused)
     await expect(publish([10, 10, 10], signal)).rejects.toMatchObject(refused)
     await expect(publish([10, 10])).rejects.toMatchObject(refused)
+    // A second provider throttle extended a 64-second wait by 83 seconds.
+    expect(await publish([64, 83], signal, 'publish')).toEqual({
+      operation: { state: 'succeeded' },
+    })
+    const deferred = { serverCode: 'sites_usage_unavailable' }
+    expect(await publish([64, 83], signal, 'build')).toMatchObject(deferred)
+    expect(await publish([64, 117], signal, 'publish')).toMatchObject(deferred)
+    expect(await publish([30, 121], signal, 'publish')).toMatchObject(deferred)
   })
 
   test('mutations retry explicit pre-mutation 503s (sites_usage_unavailable, sites_busy) while never retrying bare 503s or other errors', async () => {
@@ -797,4 +871,201 @@ test('metered storage reads respect the usage check delay before retrying', () =
     expect(shouldRetrySitesGet(path, deferred, 28_000)).toBe(true)
     expect(shouldRetrySitesGet(path, transient, 300)).toBe(true)
   }
+})
+
+/**
+ * A 404 that names something the owner owns used to lose the server's sentence
+ * and be shown as the generic "Sites is not enabled on this backend" text.
+ * `environment_not_found` refused 1,053 requests from 149 owners in the three
+ * days to 2026-12-21, almost all `GET environment` / `GET operations` polls.
+ */
+test('a missing site, environment or record says what is missing, not that Sites is off', async () => {
+  const refusing = (body: unknown, status: number) =>
+    new SitesClient({
+      getToken: () => 'token',
+      host: 'https://example.invalid',
+      originApp: 'desktop',
+      getRetryDelayMs: 0,
+      fetcher: async () => Response.json(body, { status }),
+    })
+
+  await expect(
+    refusing(
+      { error: 'environment_not_found', message: 'Environment not found.' },
+      404,
+    ).request('/11111111-1111-4111-8111-111111111111/environments/preview'),
+  ).rejects.toMatchObject({
+    status: 404,
+    serverCode: 'environment_not_found',
+    message:
+      'Freebuff could not find that site environment on your account. The site may have been deleted, or this project is pointing at a site from another account. Open Sites and reconnect the project.',
+  })
+
+  await expect(
+    refusing({ error: 'site_not_found', message: 'Site not found.' }, 404).request(
+      '/11111111-1111-4111-8111-111111111111',
+    ),
+  ).rejects.toMatchObject({
+    status: 404,
+    serverCode: 'site_not_found',
+    message:
+      'Freebuff could not find that site on your account. It may have been deleted. Open Sites to see your sites.',
+  })
+
+  // A 502 whose server sentence says what is still clearing is kept, because
+  // the generic 502 text asks for an immediate retry that cannot work.
+  await expect(
+    refusing(
+      {
+        error: 'site_deletion_failed',
+        message: 'An upload is still clearing from this site’s storage.',
+      },
+      502,
+    ).request('/11111111-1111-4111-8111-111111111111', 'DELETE'),
+  ).rejects.toMatchObject({
+    status: 502,
+    serverCode: 'site_deletion_failed',
+    message: 'An upload is still clearing from this site’s storage.',
+  })
+
+  // Anything this map does not name still falls through to the status text.
+  await expect(
+    refusing({ error: 'route_not_found', message: 'Route not found.' }, 404).request(
+      '/11111111-1111-4111-8111-111111111111',
+    ),
+  ).rejects.toMatchObject({
+    status: 404,
+    message: 'Sites is not enabled on this backend, or this site was not found.',
+  })
+})
+
+/**
+ * `sites_data_unavailable` is the Traffic panel, a D1 table page or a storage
+ * listing failing to read. The client had no entry for it, so the server's
+ * sentence was dropped for the generic 502 text, "Sites is temporarily
+ * unavailable. Try again shortly." — which says the owner's hosting is down
+ * when the site is serving normally and only the figures failed to load.
+ * 1,721 refusals from 127 distinct owners in the seven days to 2026-12-23,
+ * 1,712 of them `GET analytics`.
+ */
+test('a failed hosting-data read keeps the sentence that says the site is unaffected', async () => {
+  const refusing = (body: unknown, status: number) =>
+    new SitesClient({
+      getToken: () => 'token',
+      host: 'https://example.invalid',
+      originApp: 'desktop',
+      getRetryDelayMs: 0,
+      fetcher: async () => Response.json(body, { status }),
+    })
+
+  const served =
+    'Hosting data is being rate limited right now, so this page could not load. Your site is unaffected and is still serving as usual. Try again in about 60 seconds.'
+  await expect(
+    refusing({ error: 'sites_data_unavailable', message: served }, 502).request(
+      '/11111111-1111-4111-8111-111111111111/environments/production/analytics',
+    ),
+  ).rejects.toMatchObject({
+    status: 502,
+    serverCode: 'sites_data_unavailable',
+    message: served,
+  })
+
+  // An older server sends the code with no sentence: the fallback still says
+  // the site is unaffected rather than that Sites is down.
+  await expect(
+    refusing({ error: 'sites_data_unavailable' }, 502).request(
+      '/11111111-1111-4111-8111-111111111111/environments/production/analytics',
+    ),
+  ).rejects.toMatchObject({
+    status: 502,
+    message:
+      'Freebuff could not load this page of hosting data just now. Your site is unaffected and is still serving as usual. Try again in a few minutes.',
+  })
+})
+
+/**
+ * A deploy that hosting refused, or did not confirm, carries
+ * `cloudflare_rejected` / `cloudflare_outcome_unknown` on a 502. Neither code
+ * had an entry here, so the server's sentence was dropped for the generic 502
+ * text, "Sites is temporarily unavailable. Try again shortly." — which reads
+ * as an outage to an owner whose deploy was in fact rejected on its own
+ * merits. 58 `cloudflare_outcome_unknown` and 499 `cloudflare_rejected`
+ * operations failed in the seven days to 2026-12-24.
+ */
+test('a refused or unconfirmed deploy keeps the sentence saying what happened', async () => {
+  const refusing = (body: unknown) =>
+    new SitesClient({
+      getToken: () => 'token',
+      host: 'https://example.invalid',
+      originApp: 'desktop',
+      getRetryDelayMs: 0,
+      fetcher: async () => Response.json(body, { status: 502 }),
+    })
+  const path =
+    '/11111111-1111-4111-8111-111111111111/environments/production/deployments'
+
+  const refused =
+    'Freebuff hosting refused this change. Its deployment status says what it was refused for; nothing in your account needs changing.'
+  await expect(
+    refusing({ error: 'cloudflare_rejected', message: refused }).request(path),
+  ).rejects.toMatchObject({
+    status: 502,
+    serverCode: 'cloudflare_rejected',
+    message: refused,
+  })
+
+  // An older server sends the code with no sentence: the fallback still says
+  // the change was refused rather than that Sites is down.
+  await expect(
+    refusing({ error: 'cloudflare_outcome_unknown' }).request(path),
+  ).rejects.toMatchObject({
+    status: 502,
+    message:
+      'Freebuff hosting did not confirm this change, so it may not have been applied. Check the deployment’s status before sending it again.',
+  })
+})
+
+/**
+ * `sites_create` asks its caller to mint the site id, and an agent mints it
+ * from a small memorised set, so the id it picks is often one another account
+ * already holds: 595 refusals from 462 owners in the seven days to 2026-12-22.
+ * The server now names a free id in the refusal; the client used to drop that
+ * sentence for its own fixed "Choose a different site id."
+ */
+test('a site id held by another account passes the free id the server named', async () => {
+  const refusing = (body: unknown) =>
+    new SitesClient({
+      getToken: () => 'token',
+      host: 'https://example.invalid',
+      originApp: 'desktop',
+      getRetryDelayMs: 0,
+      fetcher: async () => Response.json(body, { status: 409 }),
+    })
+
+  await expect(
+    refusing({
+      error: 'project_id_unavailable',
+      message:
+        'That site id is already held by another account, so it can never be used here. Create the site again with this id instead: 0199c0de-1111-4222-8333-444455556666',
+    }).request('/', 'POST', {
+      id: '123e4567-e89b-12d3-a456-426614174000',
+      name: 'Site',
+    }),
+  ).rejects.toMatchObject({
+    status: 409,
+    serverCode: 'project_id_unavailable',
+    message:
+      'That site id is already held by another account, so it can never be used here. Create the site again with this id instead: 0199c0de-1111-4222-8333-444455556666',
+  })
+
+  // An older server sends no sentence; the client keeps its own.
+  await expect(
+    refusing({ error: 'project_id_unavailable' }).request('/', 'POST', {
+      id: '123e4567-e89b-12d3-a456-426614174000',
+      name: 'Site',
+    }),
+  ).rejects.toMatchObject({
+    status: 409,
+    message: 'Choose a different site id.',
+  })
 })

@@ -1,3 +1,4 @@
+import { COST_LADDER_STOPS } from './freebuff-cost-ladder'
 import { z } from 'zod'
 import { TURN_REVIEW_ACTION_KINDS } from './turn-review'
 import { templateAnalyticsFields } from '../templates/analytics'
@@ -275,9 +276,9 @@ export function referralInviteUrl(
 }
 
 /** What every `welcome` event reports as `welcome_variant`: `flow_full_v2`
- *  since the welcome A/B ended (2026-12-14, welcome-flow/steps.ts), or the
- *  onboarding test's arm; the other values are the H1 and A/B tests' arms,
- *  kept so their events still parse. */
+ *  since the welcome A/B ended (2026-12-14, welcome-flow/steps.ts); the other
+ *  values are the H1, A/B and onboarding tests' arms, kept so their events
+ *  still parse. */
 export const welcomeVariantSchema = z.enum([
   'unlocked',
   'give',
@@ -292,8 +293,8 @@ export const welcomeVariantSchema = z.enum([
   // (2026-11-12): new names, so their rows never mix with the dialog's.
   'flow_full_v2',
   'flow_no_integrations_v2',
-  // onboarding_welcome_2026_12's test arms: three screens, and three more for
-  // the picked role (`role_screens`). Its control keeps `flow_full_v2`.
+  // onboarding_welcome_2026_12's test arms (ended 2026-12-28): three screens,
+  // and three more for the picked role (`role_screens`).
   'short',
   'role_screens',
 ])
@@ -314,7 +315,7 @@ export const welcomeStepSchema = z.enum([
   // welcome instead of in a card over the chat after the first send.
   'question_referral_source',
   'question_role',
-  // onboarding_welcome_2026_12's `role_screens` arm: the picked role's three screens.
+  // onboarding_welcome_2026_12's `role_screens` arm (ended 2026-12-28): the picked role's three screens.
   'role_screen_1',
   'role_screen_2',
   'role_screen_3',
@@ -449,6 +450,8 @@ export const productFunnelPropertiesSchema = z
       .string()
       .regex(/^[a-z0-9_]{1,40}$/)
       .optional(),
+    /** The destination chosen on this Publish press, including failures before a deploy exists. */
+    publish_environment: z.enum(['preview', 'production']).optional(),
     /** `publish:failed`: the last progress step the page saw, `none` when it saw none. */
     failure_stage: z
       .enum(['none', 'building', 'deploying', 'publishing'])
@@ -523,6 +526,11 @@ export const productFunnelPropertiesSchema = z
         'unknown',
       ])
       .optional(),
+    /** `model_selection` on the cost ladder's slider: the stop picked, or the
+     *  one a paywall was about, and which: a stop today's cost closed, one
+     *  that needs a plan, or a send past the chats at a time. */
+    ladder_stop: z.enum(COST_LADDER_STOPS).optional(),
+    ladder_paywall: z.enum(['closed', 'paid', 'parallel']).optional(),
     has_attachments: z.boolean().optional(),
     attachment_count: z.number().int().min(0).max(1000).optional(),
     /** `project_setup:skipped`: the recent folders Desktop found, the ones a fresh install offered (worked

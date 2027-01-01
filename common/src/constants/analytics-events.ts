@@ -144,6 +144,10 @@ export enum AnalyticsEvent {
   WEB_FETCH_VALIDATION_ERROR = 'api.web_fetch_validation_error',
   WEB_FETCH_ERROR = 'api.web_fetch_error',
 
+  LISTINGS_AUTH_ERROR = 'api.listings_auth_error',
+  LISTINGS_RATE_LIMITED = 'api.listings_rate_limited',
+  LISTINGS_VALIDATION_ERROR = 'api.listings_validation_error',
+
   DOCS_SEARCH_REQUEST = 'api.docs_search_request',
   DOCS_SEARCH_AUTH_ERROR = 'api.docs_search_auth_error',
   DOCS_SEARCH_VALIDATION_ERROR = 'api.docs_search_validation_error',
@@ -541,6 +545,13 @@ export enum AnalyticsEvent {
   // `experiment` + `variant` so PostHog can break down exposure and CTR by arm.
   FREEBUFF_CHAT_ADS_EXPERIMENT_EXPOSED = 'freebuff.chat_ads.experiment_exposed',
   FREEBUFF_CHAT_ADS_AD_SHOWN = 'freebuff.chat_ads.ad_shown',
+  // Browser-Web ad-interaction & advertiser replay trigger events (COD-2585):
+  // emitted on browser Web (never hosted Desktop) so PostHog V2 Trigger Groups
+  // can flush buffered ad-interaction replays and record advertiser sessions.
+  DISPLAY_AD_CLICKED = 'display_ad_clicked',
+  BUFFY_AD_CLICKED = 'buffy_ad_clicked',
+  AGENTIC_AD_ACCEPTED = 'agentic_ad_accepted',
+  ADVERTISER_REPLAY_STARTED = 'advertiser_replay_started',
 
   // Freebuff Desktop (Electron app)
   // Mirrors the CLI's surface events so the desktop shows up in the same DAU /

@@ -36,6 +36,17 @@ export const DEVICE_FRAME_BYTES = 512 * 1024
 export const DEVICE_EXEC_OUTPUT_BYTES = 16 * 1024 * 1024
 export const DEVICE_EXEC_FRAME_BYTES = 24 * 1024 * 1024
 export const DEVICE_EXEC_MS = 5 * 60_000
+/** What an upload may average before it is given up: 64 kbit/s, a slow mobile uplink's share. */
+const DEVICE_RESULT_BYTES_PER_SECOND = 8 * 1024
+/**
+ * How long the computer may take to send one result: 10 s, plus the time its size needs on a slow
+ * uplink. Cloud hands an unanswered operation out again every heartbeat, and each time the computer
+ * reads the file and uploads it from the first byte. At a flat 10 s a picture the connection needed
+ * 15 s for was started over until the step timed out at DEVICE_EXEC_MS.
+ */
+export function deviceResultMs(bytes: number): number {
+  return Math.min(10_000 + (bytes / DEVICE_RESULT_BYTES_PER_SECOND) * 1000, DEVICE_EXEC_MS - 60_000)
+}
 /** How long Desktop's `request_elevation` card waits for the user to approve it (elevation.ts). */
 export const DEVICE_ELEVATION_APPROVAL_MS = 10 * 60_000
 /** How long an approved elevated command may run before Desktop gives up on it (elevation.ts). */
@@ -83,6 +94,8 @@ export const deviceExecutionContext = z
     deviceMove: z.literal(true).optional(),
     /** Answers `connect_chat`: Cloud may ask this project folder to connect one of its chats' own folders. */
     connectChat: z.literal(true).optional(),
+    /** Answers `fork_chat`: Cloud may ask this project folder to fork one of its chats' own worktrees. */
+    forkChat: z.literal(true).optional(),
     cloudUpload: z.literal(true).optional(),
     blankProject: z.literal(true).optional(),
     /** Answers `agentic_offer_facts`: Cloud may ask the agentic offer route after this folder's turns. */
@@ -100,6 +113,8 @@ export const deviceExecutionContext = z
     sideParentScope: z.literal(true).optional(),
     /** Honours `harness_start`'s `cloudTools`: a native turn may call tools Cloud runs (cloud-tools.ts). */
     cloudTools: z.literal(true).optional(),
+    /** Answers the `send_file` tool: sends a file in the project folder straight to a storage link, piece by piece. */
+    sendFile: z.literal(true).optional(),
     /** Runs `harness_start` with `harness: 'antigravity'` (Google's agy CLI over ACP). */
     antigravityHarness: z.literal(true).optional(),
     /** Branches Antigravity sessions via ACP `session/fork` (chat forks, side chats, turn reviews). */
@@ -107,6 +122,8 @@ export const deviceExecutionContext = z
     /** Honours `harness_start`'s `serviceTier` for Codex inference speed (`fast` | `ultrafast`). */
     codexServiceTier: z.literal(true).optional(),
     githubConnect: z.literal(true).optional(),
+    /** Answers `harness_list`: the CLIs this computer can run now, for a phone's picker (device-harnesses.ts). */
+    harnessList: z.literal(true).optional(),
     /** Answers `local_mcp_call` and publishes its local MCP servers (local-mcp.ts). Desktop's
      * account-wide local MCP connection registers with only this; it is no folder's binding. */
     localMcp: z.literal(true).optional(),
@@ -274,6 +291,21 @@ export const deviceConnectChatRequest = z
   })
   .strict()
 export type DeviceConnectChatRequest = z.infer<typeof deviceConnectChatRequest>
+/**
+ * Asks a project's connected folder to fork one of its chats that runs in its own worktree, pressed
+ * on another device (web fork-chat.ts): Desktop copies the worktree and has Cloud make the fork there
+ * (hosted-runtime.ts `worktreeFork`). `forkId` is the fork's id. Answers `DEVICE_FORKING` while the
+ * copy runs, and the same request asks again; then `DEVICE_FORKED`.
+ */
+export const deviceForkChatRequest = z
+  .object({
+    method: z.literal('fork_chat'),
+    workspaceId: z.string().min(1).max(200),
+    forkId: z.string().uuid(),
+  })
+  .strict()
+export const DEVICE_FORKING = 'forking'
+export const DEVICE_FORKED = 'forked'
 /**
  * The folder's agentic offer facts, as Desktop sent them with its own offer request (capability,
  * fit facts, OS); its value is read with `deviceAgenticOfferFactsSchema`. Read-only, never journaled.
@@ -685,10 +717,13 @@ export const deviceRequest = z.union([
   deviceReceiptRequest,
   deviceMoveExportRequest,
   deviceConnectChatRequest,
+  deviceForkChatRequest,
   // The connected project folder supplies the files. A caller never supplies a path.
   z.object({ method: z.literal('cloud_upload'), workspaceId: z.uuid() }).strict(),
   // Only Desktop can choose the directory. The draft id makes creation repeatable.
   z.object({ method: z.literal('blank_project'), draftId: z.uuid(), name: z.string().trim().min(1).max(100) }).strict(),
+  // The computer's CLIs, sign-ins and models as its own picker reads them. Read-only, never journaled.
+  z.object({ method: z.literal('harness_list') }).strict(),
   deviceAgenticOfferFactsRequest,
   deviceSponsoredExecRequest,
   deviceGitHubRequest,
@@ -789,6 +824,7 @@ export const deviceCapabilities = z
     concurrentHarnesses: z.literal(true).optional(),
     deviceMove: z.literal(true).optional(),
     connectChat: z.literal(true).optional(),
+    forkChat: z.literal(true).optional(),
     cloudUpload: z.literal(true).optional(),
     blankProject: z.literal(true).optional(),
     agenticOffers: z.literal(true).optional(),
@@ -802,9 +838,11 @@ export const deviceCapabilities = z
     presenceBatch: z.literal(true).optional(),
     sideParentScope: z.literal(true).optional(),
     cloudTools: z.literal(true).optional(),
+    sendFile: z.literal(true).optional(),
     codexServiceTier: z.literal(true).optional(),
     antigravityHarness: z.literal(true).optional(),
     githubConnect: z.literal(true).optional(),
+    harnessList: z.literal(true).optional(),
     localMcp: z.literal(true).optional(),
     previousDevices: z.literal(true).optional(),
     /** Accepts a wake with a payload (`{workspaceId, source, dedupeKey, body}`). */

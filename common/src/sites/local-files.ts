@@ -263,6 +263,15 @@ export type SiteBundle = {
 const relativeSlash = (root: string, path: string) =>
   relative(root, path).split(sep).join('/')
 
+/** Windows PowerShell can write JSON as UTF-16. Only an explicit mark selects it. */
+export function decodeUtf16SiteManifest(bytes: Uint8Array): string | undefined {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe)
+    return new TextDecoder('utf-16le', { fatal: true }).decode(bytes)
+  if (bytes[0] === 0xfe && bytes[1] === 0xff)
+    return new TextDecoder('utf-16be', { fatal: true }).decode(bytes)
+  return undefined
+}
+
 /**
  * Reads a deploy manifest and hashes its static files. Worker modules and
  * private cache records are read inline (SITE_MAX_INLINE_BYTES together);
@@ -276,11 +285,13 @@ export async function bundleSiteFiles(
 ): Promise<SiteBundle> {
   const root = await realpath(cwd)
   const path = await localPath(root, manifestPath)
+  const bytes = await readBounded(path, 512 * 1024)
   let input: unknown
   try {
-    input = JSON.parse((await readBounded(path, 512 * 1024)).toString('utf8'))
+    // Like Cloud's JSON byte reader, consume one leading byte order mark.
+    input = JSON.parse(decodeUtf16SiteManifest(bytes) ?? new TextDecoder().decode(bytes))
   } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error
+    if (!(error instanceof SyntaxError || error instanceof TypeError)) throw error
     // The parser's message quotes the file; say only that it is not JSON.
     throw invalid('Invalid deploy manifest: the file is not valid JSON.')
   }

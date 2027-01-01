@@ -65,6 +65,15 @@ export type SitePublishResult =
       siteId: string
       environment: 'preview' | 'production'
       url: string
+      /**
+       * The deploy landed, but its own address answers 404: the upload has no
+       * `/index.html` and no `_redirects`, and its entrypoint is the stock
+       * assets passthrough, so nothing else can answer `/`
+       * (`deployWithoutRootDocument` in web `contracts.ts`). Absent from older
+       * servers, and never set for the larger "might not answer" half of that
+       * signal, where most sites do answer.
+       */
+      rootDocumentMissing?: true
     }
   | {
       type: 'error'
@@ -131,13 +140,46 @@ const FAILURE_MESSAGES: [start: string, reason: string][] = [
   ['Freebuff could not find a supported website', 'unsupported_project'],
   ['This OpenNext adapter supports Next.js', 'next_version_unsupported'],
   ['Use npm, Bun, pnpm or Yarn', 'unsupported_package_manager'],
+  ['The build cleanup could delete files in another folder.', 'postbuild_path'],
   ['freebuff-sites-build already contains files', 'build_folder_taken'],
+  ['The project .gitignore must be a regular file.', 'gitignore_symlink'],
+  ['The site files are nested too deeply.', 'files_too_deep'],
   ['The build did not produce dist/index.html', 'no_dist_index'],
+  ['The published files need a regular file named ', 'no_static_index'],
   ['The build produced no website files', 'no_site_files'],
   ['A site may contain at most 20,000 files', 'too_many_files'],
+  // Preparation can stop before Sites receives a request. Match only the
+  // fixed part of each refusal, never the appended log path or project text.
+  ['Add a package.json to this Workers project', 'worker_missing_package'],
+  ['Freebuff Sites supports one database and one file bucket', 'worker_storage_count'],
+  ['Name Wrangler database and bucket bindings', 'worker_storage_name'],
+  ['The Worker static assets directory must be inside', 'worker_assets_outside'],
+  ['Name the Worker assets binding ASSETS', 'worker_assets_binding'],
+  ['The Wrangler configuration has neither a main script nor static assets', 'worker_missing_entry'],
+  ['Wrangler produced an unsupported Worker module.', 'worker_module_type'],
+  ['Wrangler did not produce the Worker entrypoint.', 'worker_missing_output'],
+  ['The Worker bundle has more than 100 modules.', 'worker_module_count'],
   ['This Worker uses ', 'worker_unsupported_bindings'],
   ['This Worker sets Wrangler vars', 'worker_vars'],
   ['Freebuff Sites does not support the compatibility flags', 'worker_compat_flags'],
+  // The next_ prefix selects a different repair prompt in SiteChatControls.
+  // Keep these previously unclassified checks on the existing repair path.
+  ['Choose a Next.js project directory inside this workspace.', 'opennext_outside_workspace'],
+  ['The selected directory is not a Next.js project.', 'opennext_missing_package'],
+  ['freebuff.open-next.config.ts already exists and is not generated', 'opennext_config_taken'],
+  ['freebuff.wrangler.jsonc already exists and is not generated', 'opennext_wrangler_config_taken'],
+  ['freebuff-sites-build/webpack.config.mjs already exists and is not generated', 'opennext_webpack_config_taken'],
+  ['freebuff-publish/freebuff-sites-build/webpack.config.mjs already exists and is not generated', 'opennext_webpack_config_taken'],
+  ['freebuff-realtime must be a regular directory', 'opennext_realtime_directory'],
+  ['Existing realtime files must be regular files', 'opennext_realtime_files'],
+  ['Freebuff Sites supports one application database and one file bucket', 'opennext_storage_count'],
+  ['The Next.js build output is nested too deeply.', 'opennext_output_depth'],
+  ['Next.js build output cannot contain symlinks.', 'opennext_output_symlink'],
+  ['Next.js build output must contain regular files.', 'opennext_output_file_type'],
+  ['Next.js static output contains a private or hidden file.', 'opennext_output_private'],
+  ['Next.js did not produce valid revalidation metadata.', 'opennext_revalidation_metadata'],
+  ['Wrangler did not produce the expected Worker entrypoint.', 'opennext_worker_missing_output'],
+  ['OpenNext produced an unsupported cache entry.', 'opennext_cache_entry'],
   ['The build did not produce a deployment.', 'no_manifest'],
   ['The deployment is still running.', 'deploy_time_limit'],
   // The three `deploy_rejected` failures `publishSite` decides on its own: a
@@ -149,6 +191,9 @@ const FAILURE_MESSAGES: [start: string, reason: string][] = [
   ['Could not create the storage bucket ', 'storage_not_created'],
   ['Publication was not confirmed.', 'publication_unconfirmed'],
   ['The deployment succeeded, but this environment is unpublished.', 'unpublished_after_deploy'],
+  // Desktop can forward runtime_failed without the orchestrator's reason.
+  ['The site deployed, but the home page repeatedly returned HTTP 500.', 'next_root_500'],
+  ['The site deployed, but the home page repeatedly returned HTTP 502.', 'next_root_502'],
   ['Publishing failed. Try again, or ask the agent to publish.', 'exception'],
   ['Publishing stopped before it finished.', 'stream_ended'],
   ['This chat is already publishing.', 'already_publishing'],
@@ -176,10 +221,18 @@ const FAILURE_MESSAGES: [start: string, reason: string][] = [
   ['This site is over a hosting size limit', 'sites_site_too_large'],
   ['An operation is still running', 'sites_environment_busy'],
   ['An earlier ', 'sites_environment_busy'],
+  // Both sentences for the mutation cap: an installed Desktop still ships the
+  // old `knownErrors` text, while a current client passes on the server's,
+  // which names when the rolling window frees.
   ['This environment reached the daily Sites', 'sites_operation_limit'],
+  ['This environment has used all 100 Sites changes', 'sites_operation_limit'],
   ['This environment uses Next.js caching', 'sites_opennext_manifest_required'],
   ['This project id or request id was already used', 'sites_idempotency_conflict'],
+  // Both sentences for a taken site id: an installed Desktop still ships the
+  // old `knownErrors` text, while a current client passes on the server's,
+  // which names a free id to use instead.
   ['Choose a different site id', 'sites_project_id_unavailable'],
+  ['That site id is already held by another account', 'sites_project_id_unavailable'],
   ['Sites is busy', 'sites_busy'],
   ['Sites is not enabled on this backend', 'sites_request_failed'],
   ['Sites is temporarily unavailable', 'sites_request_failed'],
@@ -203,8 +256,17 @@ const FAILURE_MESSAGES: [start: string, reason: string][] = [
   ['Each site file may be at most', 'sites_site_too_large'],
   ['Each site environment includes one database', 'sites_binding_limit'],
   ['This project has reached its limit of 25 environment variables', 'sites_variable_limit'],
+  // Every sentence for a missing deploy: the client's own fixed one, which an
+  // installed Desktop still ships, and the four the server writes, which name
+  // what needed it. Without them a current client's refusal reads as `other`.
   ['Deploy this environment first', 'sites_deploy_required'],
+  ['Deploy this environment before', 'sites_deploy_required'],
+  ['Deploy Production before connecting a domain', 'sites_deploy_required'],
+  ['Deploy Production first', 'sites_deploy_required'],
+  // The client's own fixed sentence, which an installed Desktop still ships,
+  // and the server's, which names the binding and what holds it.
   ['That name is already used by a database', 'sites_binding_exists'],
+  ['This environment already uses the name ', 'sites_binding_exists'],
   ['This site is being deleted', 'sites_site_deleting'],
   ['Too many site file uploads', 'sites_upload_rate_limited'],
   ['Update Freebuff, then deploy again', 'sites_site_files_not_inline'],
@@ -408,7 +470,15 @@ function parseEvent(line: string): SitePublishEvent | null {
       typeof value.url === 'string' &&
       ['preview', 'production'].includes(value.environment)
     )
-      return value
+      return {
+        type: 'done',
+        siteId: value.siteId,
+        environment: value.environment,
+        url: value.url,
+        ...(value.rootDocumentMissing === true
+          ? { rootDocumentMissing: true as const }
+          : {}),
+      }
     if (value.type === 'error' && typeof value.message === 'string') {
       const replace = value.replace
       return {

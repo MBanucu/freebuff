@@ -43,6 +43,15 @@ export function isHostedWorkspaceOrigin(apiOrigin: string, authOrigin: string): 
 }
 
 
+/** A remote branch that could not be refreshed, so a worktree started from the copy already here. */
+export type StaleWorktreeSource = {
+  remote: string
+  branch: string
+  reason: 'sign-in' | 'failed'
+  /** The copy's newest commit (ms since the epoch); git does not record when it was fetched. */
+  committedAt: number
+}
+
 export type HostedRuntimeProgress = {
   /** Absent from Desktops that only reported downloads: read it as `to-local`. */
   direction?: 'to-local' | 'to-cloud'
@@ -392,6 +401,8 @@ export type HostedWorkspaceHost = {
     logout?(): Promise<void>
   }
   nativeAgents?(input: HostedNativeAgentsRequest): Promise<{ agents: HostedNativeAgent[] }>
+  /** Opens Buffy's note in a window of its own (electron/note-window.cjs). Absent on older shells: no button. */
+  openNote?(): Promise<void>
   /** Answers only a native-issued quit request; never grants a generic IPC capability. */
   quit?: {
     onRequest(listener: (id: number) => void): () => void
@@ -638,6 +649,9 @@ export type HostedWorkspaceHost = {
      * (`worktreeFork`). `chatId` is the fork's id, kept across retries. Answered in `forked`.
      */
     fork?: { chatId: string }
+    /** No chat yet: have a worktree of the project ready for the new Cloud chat being written. Sent only
+     * when discovery answered `supportsPrepareWorktree`; answered as discovery is, without waiting. */
+    prepareWorktree?: true
   }): Promise<{
     /** `remote`: the chat runs on another of the account's computers, which is awake. */
     location: 'local' | 'worktree' | 'cloud' | 'remote'
@@ -664,12 +678,16 @@ export type HostedWorkspaceHost = {
     forked?: { chat: import('./history').CloudHistoryChat; projectId: string }
     supportsWorktreeSourceBranch?: boolean
     supportsWorktreeTitle?: boolean
+    /** `prepareWorktree` works in this project. Older builds omit it. */
+    supportsPrepareWorktree?: true
     /**
      * A new chat's first turn may run read-only on this computer while the chat moves to Cloud
      * (warmup.ts): the move tolerates that turn. Older builds omit it and need the move first.
      */
     supportsOpener?: boolean
     worktreeSourceBranch?: string | null
+    /** The new worktree was cut from the last-fetched copy of its branch: the page says so. */
+    staleSource?: StaleWorktreeSource
     progress?: HostedRuntimeProgress
     /**
      * A move goes on when its request is dropped (Electron main drops it at 5 minutes), and asking

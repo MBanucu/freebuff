@@ -27,7 +27,10 @@
  */
 import { z } from 'zod/v4'
 
-import { COST_LADDER_STOPS } from '../constants/freebuff-cost-ladder'
+import {
+  COST_LADDER_STOP_PLANS,
+  COST_LADDER_STOPS,
+ } from '../constants/freebuff-cost-ladder'
 import { REASONING_EFFORTS } from '../constants/reasoning-effort'
 
 /** Sent on every catalog-aware request (`GET /api/v1/freebuff/models`, the
@@ -233,6 +236,8 @@ export const freebuffCostLadderStopSchema = z.object({
   effort: z.enum(REASONING_EFFORTS).optional(),
   /** `open`: pickable. `closed`: today's cost closed it. `paid`: a plan's. */
   state: z.enum(['open', 'closed', 'paid']),
+  /** A `paid` stop on the unified slider: the plan that opens it. */
+  plan: z.enum(COST_LADDER_STOP_PLANS).optional(),
 })
 export type FreebuffCostLadderStop = z.infer<typeof freebuffCostLadderStopSchema>
 
@@ -246,6 +251,14 @@ export const freebuffCostLadderSchema = z.object({
   newTab: z.enum(COST_LADDER_STOPS),
   /** When the closed stops reopen (ISO). */
   resetsAt: z.string(),
+  /** The unified slider: its card names the model each stop runs and lists
+   *  them, as the list picker's does (product, 2026-12-28, Victor). */
+  unified: z.boolean().optional(),
+  /** False on the largest plan on sale: its paywalls offer no upgrade. */
+  upgrade: z.boolean().optional(),
+  /** The models beside the slider's that the holder's plan keeps, by row key
+   *  in list order: a chat may stay on one while its row is open. */
+  models: z.array(z.string()).optional(),
 })
 export type FreebuffCostLadder = z.infer<typeof freebuffCostLadderSchema>
 
@@ -301,8 +314,8 @@ export const freebuffModelCatalogSchema = z.object({
    *  parses, so a catalog from an older build does, and reads as `option`. */
   ultraEffort: z.enum(['option', 'default']).optional(),
   /** False on a phone's read while `FREEBUFF_APP_MODEL_PICKER`
-   *  (constants/freebuff-model-picker.ts) is off: the iOS and Android apps
-   *  draw no Freebuff model picker. Web ignores it. Absent: the apps follow `hideModelPicker`. */
+   *  (constants/freebuff-model-picker.ts) is off. The apps follow this and
+   *  `hideModelPicker` unless `planModelPicker` grants subscriber choice. */
   appModelPicker: z.boolean().optional(),
   /** `cost_ladder_2026_12`'s `cost_ladder` arm (constants/freebuff-cost-
    *  ladder.ts): Freebuff Web and hosted Desktop draw one slider of these
