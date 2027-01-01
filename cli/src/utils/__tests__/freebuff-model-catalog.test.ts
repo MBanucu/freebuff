@@ -609,8 +609,11 @@ describe('reasoning effort per catalog row', () => {
     expect(getSelectedFreebuffRequestedReasoningEffort()).toBe('medium')
     useFreebuffModelStore.getState().setReasoningEffort('m-solar-pro', 'xhigh')
     expect(getSelectedFreebuffRequestedReasoningEffort()).toBe('xhigh')
+    // Solar Mini 4.5 inherits the same compiled default through its digest.
+    useFreebuffModelStore.setState({ selectedModel: 'm-solar-mini' })
+    expect(getSelectedFreebuffRequestedReasoningEffort()).toBe('medium')
     // Other models send nothing without an override.
-    for (const model of ['m-solar-mini', 'm-mimo', 'm-flash']) {
+    for (const model of ['m-mimo', 'm-flash']) {
       useFreebuffModelStore.setState({ selectedModel: model })
       expect(getSelectedFreebuffRequestedReasoningEffort()).toBeNull()
     }
